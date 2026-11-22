@@ -116,14 +116,17 @@ export function Columns({
             const cx = (x(i) ?? 0) + band / 2
             return (
               <g key={i} className={`column ${c.tone ?? 'soft'}`}>
-                <rect
-                  x={cx - barWidth / 2}
-                  y={top}
-                  width={barWidth}
-                  height={Math.max(h, 0.5)}
-                  rx={Math.min(3, barWidth / 3)}
-                  opacity={active === null || active === i ? 1 : 0.55}
-                />
+                {/* A null value has no bar: it is not a zero. */}
+                {c.value !== null && (
+                  <rect
+                    x={cx - barWidth / 2}
+                    y={top}
+                    width={barWidth}
+                    height={Math.max(h, 0.5)}
+                    rx={Math.min(3, barWidth / 3)}
+                    opacity={active === null || active === i ? 1 : 0.55}
+                  />
+                )}
                 <rect
                   className="hit"
                   x={x(i)}
@@ -144,7 +147,7 @@ export function Columns({
                     {format(v)}
                   </text>
                 )}
-                {c.mark === 'dot' && (
+                {c.mark === 'dot' && c.value !== null && (
                   <circle
                     className="mark-dot"
                     cx={cx}
