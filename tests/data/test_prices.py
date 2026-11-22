@@ -27,7 +27,8 @@ def _yf_layout(df: pd.DataFrame) -> pd.DataFrame:
 
 def test_normalize_drops_timezone_across_dst() -> None:
     raw = _yf_layout(price_frame(n=5, start="2024-03-07"))  # spans the March DST switch
-    raw.index = pd.DatetimeIndex(raw.index).tz_convert("UTC")  # as if returned in another zone
+    # In Los Angeles, New York midnight is the previous evening.
+    raw.index = pd.DatetimeIndex(raw.index).tz_convert("America/Los_Angeles")
     idx = pd.DatetimeIndex(normalize(raw).index)
     assert idx.tz is None
     assert list(idx.strftime("%Y-%m-%d")) == [

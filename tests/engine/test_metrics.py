@@ -11,7 +11,6 @@ R = [0.01, 0.10, -0.04, 0.02, 0.03, 0.02, 0.01, -0.10]
 
 
 def test_methods_test_vector() -> None:
-    assert float(np.prod(1 + np.array(R))) == pytest.approx(1.0389310917, abs=1e-10)
     expected = {
         "cagr": 2.3302927973,
         "annual_volatility": 0.9136465400,

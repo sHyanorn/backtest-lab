@@ -2,6 +2,7 @@ import json
 import multiprocessing
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -166,9 +167,18 @@ def test_categorical_axis_reaches_the_report(client: TestClient) -> None:
 def test_invalid_sweeps_are_rejected_before_queueing(
     client: TestClient, change: dict[str, Any], message: str
 ) -> None:
+    store: JobStore = client.app.state.store  # type: ignore[attr-defined]
+
+    def job_ids() -> list[str]:
+        # Every job in any status: the runner may already have moved a wrongly queued one on.
+        with closing(sqlite3.connect(store.root / "jobs.sqlite3")) as con:
+            return sorted(row[0] for row in con.execute("SELECT id FROM jobs"))
+
+    before = job_ids()
     r = client.post("/api/sweeps", json=SWEEP | change)
     assert r.status_code == 422
     assert message in r.text
+    assert job_ids() == before
 
 
 def test_the_trial_limit_is_checked_before_the_trials_are_listed(
@@ -184,7 +194,7 @@ def test_the_trial_limit_is_checked_before_the_trials_are_listed(
     assert f"the grid has {2**64} trials; the limit is 500" in r.text
 
 
-@pytest.mark.parametrize("job_id", ["nope", "..%2F..%2Fjobs.sqlite3", "A" * 32, "0" * 33])
+@pytest.mark.parametrize("job_id", ["nope", "." * 32, "A" * 32, "0" * 33])
 def test_malformed_ids_are_404_without_a_lookup(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, job_id: str
 ) -> None:

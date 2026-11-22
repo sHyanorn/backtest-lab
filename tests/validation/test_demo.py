@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -6,7 +7,6 @@ import pytest
 
 from backtest_lab.data.store import write_parquet_atomic
 from backtest_lab.validation.demo import END, SEARCHES, SETTINGS, START, load_sample
-from backtest_lab.validation.report import Settings
 from tests.factories import price_frame
 
 
@@ -22,7 +22,17 @@ def test_searches_match_the_pre_registration() -> None:
     assert all(dict(g.fixed)["ticker"] == "SPY" for g in grids.values())
     assert START.strftime("%Y-%m-%d") == "1993-01-29"
     assert END.strftime("%Y-%m-%d") == "2026-10-30"
-    assert Settings() == SETTINGS
+    assert asdict(SETTINGS) == {
+        "holdout_fraction": 0.7,
+        "is_days": 1260,
+        "oos_days": 252,
+        "anchored": False,
+        "folds": 10,
+        "embargo": None,  # ceil(0.01 T)
+        "blocks": 16,
+        "radius": 1,
+        "alpha": 0.05,
+    }
 
 
 def _store(root: Path, n: int, start: str) -> pd.DataFrame:

@@ -192,6 +192,15 @@ def test_report_contents() -> None:
     assert heat is not None and (heat.x.name, heat.y and heat.y.name) == ("fast", "slow")
     assert heat.trials[heat.best.y][heat.best.x] == best
 
+    # The two estimates of the independent trials straddle the floor of 10 and the smaller
+    # one decides, so a pass is withheld.
+    dsr = report.checks.deflated_sharpe
+    by_corr = dsr.metrics.n_effective_correlation
+    by_eig = dsr.metrics.n_effective_eigenvalue
+    assert by_corr is not None and by_eig is not None
+    assert min(by_corr, by_eig) < 10 <= max(by_corr, by_eig)
+    assert (report.checks.pbo.verdict, dsr.verdict) == ("not_assessable", "not_assessable")
+
 
 def test_statistics_receive_the_documented_inputs() -> None:
     # METHODS Sections 5-7: the selected trial's daily Sharpe ratio, skewness and raw
@@ -331,7 +340,7 @@ def test_the_reported_count_is_not_rounded_up_to_the_floor() -> None:
     )
 
 
-def test_ten_independent_trials_by_the_smaller_estimate_are_enough() -> None:
+def test_ten_independent_trials_are_enough() -> None:
     assert not enough_trials(9.99)
     assert enough_trials(10.0)
 

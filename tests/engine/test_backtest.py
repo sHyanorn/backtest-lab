@@ -178,9 +178,10 @@ def test_weights_must_cover_every_price_date() -> None:
         run(WEIGHTS.iloc[::2], PRICES)
 
 
-def test_negative_costs_are_rejected() -> None:
-    with pytest.raises(ValueError):
-        Costs(fee_bps=-1.0)
+@pytest.mark.parametrize("field", ["fee_bps", "slippage_bps"])
+def test_negative_costs_are_rejected(field: str) -> None:
+    with pytest.raises(ValueError, match="non-negative"):
+        Costs(**{field: -1.0})
 
 
 @pytest.mark.parametrize(

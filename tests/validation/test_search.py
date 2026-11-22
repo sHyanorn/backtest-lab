@@ -116,8 +116,16 @@ def test_costs_are_on_by_default() -> None:
 
 def test_invalid_combination_fails_before_running() -> None:
     grid = Grid.of({"fast": [5, 30], "slow": [20]})
+    calls: list[tuple[int, int]] = []
     with pytest.raises(ValueError, match="fast < slow"):
-        run_grid("ma_crossover", grid, synthetic_market(n=50), processes=1)
+        run_grid(
+            "ma_crossover",
+            grid,
+            synthetic_market(n=50),
+            processes=1,
+            progress=lambda *a: calls.append(a),
+        )
+    assert calls == []  # the valid first trial did not run
     with pytest.raises(ValueError, match="unknown strategy"):
         run_grid("nope", grid, synthetic_market(n=50), processes=1)
 
