@@ -35,11 +35,17 @@ def test_market_is_the_excess_return_plus_the_risk_free_rate() -> None:
         (french_zip([*ROWS, "19260705,  -99.99,    0.10,   -0.20,    0.020"]), "missing"),
         (french_zip([*ROWS, "19260705,    0.10,    0.10,   -0.20,     -999"]), "missing"),
         (french_zip([*ROWS, "19260706,    0.10,    0.10,   -0.20"]), "fields"),
-        (french_zip([]), "fields"),
+        (french_zip([]), "no data rows"),
     ],
 )
 def test_rejects_files_it_cannot_read(content: bytes, message: str) -> None:
     with pytest.raises(ValueError, match=message):
+        parse(content)
+
+
+def test_a_row_with_the_wrong_field_count_is_named_with_its_count() -> None:
+    content = french_zip([*ROWS, "19260706,    0.10,    0.10,   -0.20"])
+    with pytest.raises(ValueError, match="row 4: expected 5 fields, got 4"):
         parse(content)
 
 

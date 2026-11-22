@@ -110,9 +110,10 @@ def cash_returns(
 ) -> pd.Series:
     """Net returns with uninvested capital earning `rf`, from an engine `Result`.
 
-    `weights` are the positions traded at each open: the return of day t is earned by
-    the position traded the day before, and the cash beside it earns that day's rate
-    before the costs paid at the end of the day.
+    For a market known only by its returns (D044), where each open is the same day's close
+    and day t has no intraday leg. `weights` are the positions traded at each open: the
+    return of day t is earned by the position traded the day before, and the cash beside it
+    earns that day's rate before the costs paid at the end of the day.
     """
     idle = 1 - weights.shift(1, fill_value=0.0).abs()
     return returns + idle * rf.loc[returns.index] * (1 - costs)

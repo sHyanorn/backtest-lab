@@ -61,9 +61,12 @@ def _dates(rows: list[str]) -> pd.DatetimeIndex:
 def parse(content: bytes) -> pd.DataFrame:
     """Daily `market` (Mkt-RF + RF) and `rf` as decimal returns, indexed by date."""
     rows = _rows(content)
+    if not rows:
+        raise ValueError("no data rows after the header")
     fields = [row.split(",") for row in rows]
-    if not rows or any(len(f) != len(HEADER) for f in fields):
-        raise ValueError(f"every row needs {len(HEADER)} fields")
+    for i, f in enumerate(fields, start=1):
+        if len(f) != len(HEADER):
+            raise ValueError(f"row {i}: expected {len(HEADER)} fields, got {len(f)}")
     dates = _dates(rows)
     values = pd.DataFrame([[float(v) for v in f[1:]] for f in fields], columns=HEADER[1:])
     if not dates.is_monotonic_increasing or dates.has_duplicates:

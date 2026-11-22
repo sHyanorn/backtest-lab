@@ -147,19 +147,17 @@ def trial_counts(x: Returns) -> dict[str, Any]:
     n_trials = x.shape[1]
     moments, variance = dsr_inputs(x)
 
-    def under(n_effective: float) -> dict[str, float]:
-        return {
-            "n_effective": n_effective,
-            "dsr": deflated_sharpe_ratio(
-                moments.daily_sharpe,
-                variance,
-                n_effective,
-                moments.n,
-                moments.skewness,
-                moments.kurtosis,
-            ),
-            "min_backtest_years": min_backtest_length(n_effective, annualize(moments.daily_sharpe)),
-        }
+    def under(n_effective: float) -> dict[str, float | None]:
+        dsr = deflated_sharpe_ratio(
+            moments.daily_sharpe,
+            variance,
+            n_effective,
+            moments.n,
+            moments.skewness,
+            moments.kurtosis,
+        )
+        btl = min_backtest_length(n_effective, annualize(moments.daily_sharpe))
+        return {"n_effective": n_effective, "dsr": finite(dsr), "min_backtest_years": finite(btl)}
 
     return {
         "n_trials": n_trials,

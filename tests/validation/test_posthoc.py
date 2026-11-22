@@ -77,6 +77,20 @@ def test_trial_counts_agree_with_the_report() -> None:
     assert (used["min_backtest_years"], counts["years"]) == (btl.min_backtest_years, btl.years)
 
 
+def test_trial_counts_serialize_to_strict_json_with_null_for_undefined_values() -> None:
+    # Every trial loses money, so the selected trial's Sharpe ratio is not positive and
+    # MinBTL is undefined; undefined values are written as null (D028).
+    x = np.random.default_rng(3).normal(-0.002, 0.01, (800, 6))
+
+    def reject(constant: str) -> float:
+        raise ValueError(f"{constant} is not valid JSON")
+
+    counts = json.loads(json.dumps(trial_counts(x), indent=2), parse_constant=reject)
+    for estimate in (counts["average_correlation"], counts["eigenvalue"]):
+        assert estimate["min_backtest_years"] is None
+        assert 0 <= estimate["dsr"] <= 1
+
+
 @pytest.mark.parametrize("name", [s.name for s in SEARCHES])
 def test_registered_verdicts_hold_under_the_two_estimate_rule(name: str) -> None:
     # The registered reports are format 1.0 and are never rewritten (D032). The rule of D041
