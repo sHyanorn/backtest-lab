@@ -9,12 +9,7 @@ export function DemoView({ demo }: { demo: DemoKey }) {
   if (report.status === 'error') {
     return (
       <div className="view">
-        <div className="error" role="alert">
-          Could not load the results: {report.error?.message}{' '}
-          <button type="button" className="text-button" onClick={report.retry}>
-            Retry
-          </button>
-        </div>
+        <LoadError error={report.error} retry={report.retry} />
       </div>
     )
   }
@@ -35,8 +30,22 @@ export function DemoView({ demo }: { demo: DemoKey }) {
   )
 }
 
+function LoadError({ error, retry }: { error?: Error; retry: () => void }) {
+  return (
+    <div className="error" role="alert">
+      Could not load the results: {error?.message}{' '}
+      <button type="button" className="text-button" onClick={retry}>
+        Retry
+      </button>
+    </div>
+  )
+}
+
 function PostHocFor({ demo, benchmark }: { demo: DemoKey; benchmark: string }) {
   const postHoc = useAsync('posthoc', loadPostHoc)
+  if (postHoc.status === 'error') {
+    return <LoadError error={postHoc.error} retry={postHoc.retry} />
+  }
   const search = postHoc.value?.searches[demo]
   return search ? <PostHoc search={search} benchmark={benchmark} /> : null
 }

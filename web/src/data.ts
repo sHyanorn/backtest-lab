@@ -96,11 +96,10 @@ export function asReport(value: unknown): Report {
     'selected',
     'benchmark',
     'overall',
+    'checks',
+    'series',
   ]) {
     if (!isObject(value[key])) throw new Error(`report has no ${key}`)
-  }
-  if (!isObject(value.checks) || !isObject(value.series)) {
-    throw new Error('report has no checks')
   }
   return value as unknown as Report
 }

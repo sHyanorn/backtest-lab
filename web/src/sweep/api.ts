@@ -66,8 +66,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
   })
-  const body: unknown = await response.json().catch(() => null)
   if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null)
     const detail =
       body && typeof body === 'object' && 'detail' in body
         ? detailText(body.detail)
@@ -77,7 +77,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
       response.status,
     )
   }
-  return body as T
+  return (await response.json()) as T
 }
 
 export const api = {

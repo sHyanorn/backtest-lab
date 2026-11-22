@@ -44,9 +44,8 @@ describe('committed results', () => {
     ])
   })
 
-  it('every demo has an asset url', () => {
-    for (const { key } of DEMOS)
-      expect(demoUrl(key)).toMatch(/ma_crossover|momentum|random/)
+  it('every demo key resolves to its own report file', () => {
+    for (const { key } of DEMOS) expect(demoUrl(key)).toContain(`/${key}.json`)
   })
 })
 
@@ -74,6 +73,16 @@ describe('loading', () => {
       'unsupported report format',
     )
   })
+
+  it.each(['checks', 'series'])(
+    'names the missing %s when a report lacks it',
+    (key) => {
+      const { [key]: _omitted, ...report } = committed(
+        'demo/momentum.json',
+      ) as Record<string, unknown>
+      expect(() => asReport(report)).toThrow(`report has no ${key}`)
+    },
+  )
 
   it('rejects an HTTP error and retries the next time', async () => {
     vi.stubGlobal('fetch', respond({}, 404))

@@ -171,8 +171,8 @@ describe('check cards', () => {
 })
 
 describe('check details', () => {
-  // np.linspace(-ln N, ln N, 21), as the report builds the edges: the centre edge is
-  // -2.2e-16 for N = 5 and 4.4e-16 for N = 14.
+  // Synthetic edges: the chart must not rely on an exactly-zero centre edge, which
+  // a plain linspace(-ln N, ln N, 21) does not give (-2.2e-16 for N = 5, 4.4e-16 for N = 14).
   it.each([5, 14])(
     'splits the PBO histogram at its middle when the centre edge of %i trials is not exactly zero',
     (nTrials) => {
