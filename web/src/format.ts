@@ -36,7 +36,9 @@ export function costText(costs: {
   fee_bps: number
   slippage_bps: number
 }): string {
-  const bps = (v: number) => num(v, Number.isInteger(v) ? 0 : 1)
+  // Fractional costs are shown as entered, so the badge never states a rounded value.
+  const bps = (v: number) =>
+    Number.isInteger(v) ? num(v, 0) : num(v, 4).replace(/\.?0+$/, '')
   return `${bps(costs.fee_bps)} bp fees + ${bps(costs.slippage_bps)} bps slippage per side`
 }
 
