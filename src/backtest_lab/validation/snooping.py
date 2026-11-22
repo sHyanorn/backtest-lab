@@ -78,11 +78,16 @@ def bootstrap_variance(psi: Matrix, mean_block: float) -> Vector:
     return variance
 
 
-def _sharpe(mean: Matrix, mean_sq: Matrix, t: int) -> Matrix:
-    """Daily Sharpe ratios from first and second moments; 0 for a degenerate series."""
+def _sharpe(mean: Matrix, mean_sq: Matrix, t: int, flat: npt.NDArray[np.bool_]) -> Matrix:
+    """Daily Sharpe ratios from first and second moments; 0 for a degenerate series.
+
+    `flat` marks the columns whose own standard deviation is below ZERO_TOL. For a constant
+    column the moments leave rounding noise that can pass for a spread, so they cannot decide.
+    """
     sd = np.sqrt(np.maximum(mean_sq - mean**2, 0.0) * t / (t - 1))
-    safe = np.where(sd >= ZERO_TOL, sd, 1.0)
-    out: Matrix = np.where(sd >= ZERO_TOL, mean / safe, 0.0)
+    live = (sd >= ZERO_TOL) & ~flat
+    safe = np.where(live, sd, 1.0)
+    out: Matrix = np.where(live, mean / safe, 0.0)
     return out
 
 
@@ -96,12 +101,17 @@ def _sharpe_influence(y: Matrix) -> Matrix:
     return out
 
 
-def _statistics(means: Matrix, criterion: Criterion, n: int, t: int) -> Matrix:
-    """f for each setting from the means of [x, x^2, b, b^2, x - b] (rows: samples)."""
+def _statistics(
+    means: Matrix, criterion: Criterion, n: int, t: int, flat: npt.NDArray[np.bool_]
+) -> Matrix:
+    """f for each setting from the means of [x, x^2, b, b^2, x - b] (rows: samples).
+
+    `flat` marks the degenerate columns of [x, b].
+    """
     if criterion is Criterion.MEAN:
         return means[:, 2 * n + 2 :]
-    x = _sharpe(means[:, :n], means[:, n : 2 * n], t)
-    b = _sharpe(means[:, 2 * n : 2 * n + 1], means[:, 2 * n + 1 : 2 * n + 2], t)
+    x = _sharpe(means[:, :n], means[:, n : 2 * n], t, flat[:n])
+    b = _sharpe(means[:, 2 * n : 2 * n + 1], means[:, 2 * n + 1 : 2 * n + 2], t, flat[n:])
     return x - b
 
 
@@ -194,14 +204,15 @@ def compare(
     columns = np.hstack([x, x**2, bc, bc**2, x - bc])
     data = columns.mean(axis=0, keepdims=True)
     resampled = resampled_means(columns, mean_block, reps, seed)
+    flat = np.append(x.std(axis=0, ddof=1), b.std(ddof=1)) < ZERO_TOL
     psi = {
         Criterion.SHARPE: _sharpe_influence(x) - _sharpe_influence(bc),
         Criterion.MEAN: x - bc,
     }
     out = {}
     for criterion in Criterion:
-        f = _statistics(data, criterion, n, t)[0]
-        fb = _statistics(resampled, criterion, n, t)
+        f = _statistics(data, criterion, n, t, flat)[0]
+        fb = _statistics(resampled, criterion, n, t, flat)
         omega = np.sqrt(bootstrap_variance(psi[criterion], mean_block))
         keep = omega >= ZERO_TOL
         if keep.any():

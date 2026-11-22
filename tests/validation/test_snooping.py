@@ -196,6 +196,63 @@ def test_a_setting_equal_to_the_benchmark_is_left_out_of_the_studentized_tests()
         assert comparison.omega[1] == pytest.approx(0.0, abs=1e-12)
 
 
+CONSTANTS = [(500, 0.01), (1_000, 0.01), (2_000, 0.05)]
+
+
+def _daily_sharpe(r: np.ndarray) -> float:
+    return float(r.mean() / r.std(ddof=1))
+
+
+@pytest.mark.parametrize(("t", "c"), CONSTANTS)
+def test_a_constant_column_has_sharpe_ratio_zero(t: int, c: float) -> None:
+    rng = np.random.default_rng(1)
+    b = rng.normal(0.0004, 0.01, t)
+    x = np.column_stack([rng.normal(0.0004, 0.01, t), np.full(t, c)])
+    f = compare(x, b, mean_block=10, reps=100, seed=7)[Criterion.SHARPE].statistic
+    assert f[1] == pytest.approx(-_daily_sharpe(b), abs=1e-9)
+    assert f[0] == pytest.approx(_daily_sharpe(x[:, 0]) - _daily_sharpe(b), abs=1e-9)
+
+
+@pytest.mark.parametrize(("t", "c"), CONSTANTS)
+def test_a_constant_benchmark_has_sharpe_ratio_zero(t: int, c: float) -> None:
+    rng = np.random.default_rng(2)
+    x = rng.normal(0.0004, 0.01, (t, 2))
+    f = compare(x, np.full(t, c), mean_block=10, reps=100, seed=7)[Criterion.SHARPE].statistic
+    assert f == pytest.approx([_daily_sharpe(x[:, 0]), _daily_sharpe(x[:, 1])], abs=1e-9)
+
+
+def test_a_constant_series_has_sharpe_ratio_zero_in_every_resample() -> None:
+    t, reps, seed, mean_block = 500, 200, 7, 10.0
+    rng = np.random.default_rng(3)
+    r = rng.normal(0.0004, 0.01, t)
+    idx = resample_indices(t, mean_block, reps, np.random.default_rng(seed))
+    sr_star = r[idx].mean(axis=1) / r[idx].std(axis=1, ddof=1)
+    flat = np.full(t, 0.01)
+    # A constant column: f = -SR(r) and f* = -SR(r*), so p_RC = mean(SR(r*) < 2 SR(r)).
+    out = compare(flat[:, None], r, mean_block=mean_block, reps=reps, seed=seed)
+    assert out[Criterion.SHARPE].reality_check == pytest.approx(
+        np.mean(sr_star < 2 * _daily_sharpe(r)), rel=1e-12
+    )
+    # A constant benchmark: f = SR(r) and f* = SR(r*), so p_RC = mean(SR(r*) > 2 SR(r)).
+    out = compare(r[:, None], flat, mean_block=mean_block, reps=reps, seed=seed)
+    assert out[Criterion.SHARPE].reality_check == pytest.approx(
+        np.mean(sr_star > 2 * _daily_sharpe(r)), rel=1e-12
+    )
+
+
+def test_a_constant_column_does_not_win_the_sharpe_tests() -> None:
+    rng = np.random.default_rng(4)
+    t = 1_000
+    b = rng.normal(0.0008, 0.01, t)
+    x = rng.normal(0.0004, 0.01, (t, 1))
+    both = np.column_stack([x, np.full(t, 0.01)])
+    alone = compare(x, b, mean_block=10, reps=200, seed=5)[Criterion.SHARPE]
+    out = compare(both, b, mean_block=10, reps=200, seed=5)[Criterion.SHARPE]
+    assert out.statistic[1] == pytest.approx(-_daily_sharpe(b), abs=1e-9)
+    assert out.spa_statistic == pytest.approx(alone.spa_statistic, rel=1e-12)
+    assert 1 not in out.stepm
+
+
 def test_rejects_misaligned_or_missing_returns() -> None:
     x, b = _null_family(np.random.default_rng(9), 50, 2)
     with pytest.raises(ValueError, match="finite"):
