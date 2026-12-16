@@ -16,6 +16,7 @@ web/dist/
 data/raw/
 data/cache/
 data/jobs/
+data/server.lock
 *.duckdb
 data/reports/
 web/test-results/

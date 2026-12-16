@@ -80,6 +80,18 @@ def test_sweep_under_uvicorn_with_worker_processes(tmp_path: Path, launcher: lis
     assert report == direct_report(tmp_path, GRID, "ma_crossover", "SPY"), output
 
 
+def test_a_second_server_on_the_same_data_directory_exits(tmp_path: Path) -> None:
+    with _serve(tmp_path, [str(UVICORN)]) as (_, client):
+        env = os.environ | {"BACKTEST_LAB_DATA_DIR": str(tmp_path)}
+        cmd = ["backtest_lab.api.main:app", "--host", "127.0.0.1", "--port", str(_free_port())]
+        second = subprocess.run(
+            [str(UVICORN), *cmd], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=60
+        )
+        assert second.returncode != 0
+        assert f"another server holds the data directory {tmp_path}" in second.stderr
+        assert client.get("/api/strategies").status_code == 200
+
+
 def _running() -> dict[int, int]:
     """Parent pid of every process that has not exited (zombies have)."""
     rows = subprocess.run(

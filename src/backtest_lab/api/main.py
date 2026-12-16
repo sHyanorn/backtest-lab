@@ -17,7 +17,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from backtest_lab.api.jobs import REPORT_FILE, JobStore, Runner, SweepJob
+from backtest_lab.api.jobs import REPORT_FILE, JobStore, Runner, SweepJob, lock_directory
 from backtest_lab.api.market import Market, load_market
 from backtest_lab.api.params import (
     ParamError,
@@ -175,16 +175,17 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.market = load_market(root)
-        store = JobStore(root / "jobs")
-        store.fail_running("the server restarted before this sweep finished")
-        runner = Runner(store, processes)
-        runner.start()
-        _requeue(store, runner, app.state.market)
-        app.state.store, app.state.runner = store, runner
-        yield
-        if runner.stop():
-            store.close()
+        with lock_directory(root):
+            app.state.market = load_market(root)
+            store = JobStore(root / "jobs")
+            store.fail_running("the server restarted before this sweep finished")
+            runner = Runner(store, processes)
+            runner.start()
+            _requeue(store, runner, app.state.market)
+            app.state.store, app.state.runner = store, runner
+            yield
+            if runner.stop():
+                store.close()
 
     app = FastAPI(title="backtest-lab", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)

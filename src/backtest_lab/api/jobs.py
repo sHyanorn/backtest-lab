@@ -6,7 +6,10 @@ import logging
 import os
 import queue
 import sqlite3
+import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,8 +20,14 @@ from backtest_lab.strategies import MarketData
 from backtest_lab.validation.report import Settings, build_report
 from backtest_lab.validation.search import Grid, GridCancelled, run_grid
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 log = logging.getLogger(__name__)
 
+LOCK_FILE = "server.lock"
 REPORT_FILE = "report.json"
 TRIALS_DIR = "trials"
 STOPPED = "the server stopped before this sweep finished"
@@ -44,6 +53,31 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+@contextmanager
+def lock_directory(root: Path) -> Iterator[None]:
+    """Hold an exclusive lock on the data directory, so that a second server on it stops
+    before it marks this one's running sweep failed (D047)."""
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root / LOCK_FILE, os.O_RDWR | os.O_CREAT)
+    try:
+        try:
+            if sys.platform == "win32":
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError(
+                f"another server holds the data directory {root.absolute()}"
+            ) from None
+        try:
+            yield
+        finally:
+            if sys.platform == "win32":
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
 
 
 class JobStore:

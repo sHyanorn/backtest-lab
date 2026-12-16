@@ -1,5 +1,6 @@
 import json
 import multiprocessing
+import re
 import sqlite3
 import time
 from contextlib import closing
@@ -291,6 +292,23 @@ def test_restart_keeps_finished_sweeps_fails_the_interrupted_one_and_runs_the_qu
         )
         # A stored request the server can no longer check fails instead of blocking the start.
         assert client.get(f"/api/sweeps/{stale}").json()["status"] == "failed"
+
+
+def test_a_second_server_on_the_same_data_directory_refuses_to_start(tmp_path: Path) -> None:
+    write_cache(tmp_path)
+    running = "a" * 32
+    with local_client(create_app(tmp_path, processes=1)) as first:
+        store: JobStore = first.app.state.store  # type: ignore[attr-defined]
+        assert store.enqueue(running, "ma_crossover", json.dumps(SWEEP), 4, max_queued=10)
+        store.started(running)
+        message = f"another server holds the data directory {re.escape(str(tmp_path))}"
+        second = create_app(tmp_path, processes=1)
+        with pytest.raises(RuntimeError, match=message), local_client(second):
+            pass
+        assert first.get(f"/api/sweeps/{running}").json()["status"] == "running"
+    # The first server released the directory when it stopped.
+    with local_client(create_app(tmp_path, processes=1)) as client:
+        assert client.get(f"/api/sweeps/{running}").json()["status"] == "failed"
 
 
 def test_store_enqueue_respects_the_limit(tmp_path: Path) -> None:
