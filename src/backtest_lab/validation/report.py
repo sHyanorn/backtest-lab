@@ -23,7 +23,6 @@ from backtest_lab.validation.sharpe_stats import (
     SharpeMoments,
     average_correlation,
     deflated_sharpe_ratio,
-    dsr_inputs,
     effective_trials,
     expected_max_sharpe,
     mean_squared_correlation,
@@ -31,6 +30,7 @@ from backtest_lab.validation.sharpe_stats import (
     min_backtest_length_bound,
     min_track_record_length,
     probabilistic_sharpe_ratio,
+    sharpe_moments,
     varying,
 )
 from backtest_lab.validation.walk_forward import holdout, walk_forward
@@ -218,9 +218,15 @@ def build_report(
     data: MarketData,
     benchmark: str,
     settings: Settings = Settings(),  # noqa: B008
+    earlier: Sequence[tuple[str, pd.DataFrame]] = (),
 ) -> rs.Report:
     """Run every check on `trials` and compare the selected trial with buy and hold of
-    `benchmark` over the same dates (D021)."""
+    `benchmark` over the same dates (D021).
+
+    `earlier` holds the id and trial returns of each earlier sweep on the same data. Their
+    trials join this one's in N, the variance of the Sharpe ratios, N-hat and PBO, on the
+    dates all of them share (METHODS.md Section 5).
+    """
     frame = trials.returns
     x = frame.to_numpy(dtype=np.float64)
     n_days, n_trials = x.shape
@@ -237,14 +243,21 @@ def build_report(
     chosen = x[:, best]
     bench = buy_and_hold(benchmark, data, trials.costs).loc[dates].to_numpy(dtype=np.float64)
 
-    moments, daily_sharpe_variance = dsr_inputs(x)
-    rho, rho_squared = average_correlation(x), mean_squared_correlation(x)
+    # Every trial run on the same data, on the dates all of them share
+    shared, tried = frame, x
+    if earlier:
+        shared = pd.concat([frame, *(r for _, r in earlier)], axis=1, join="inner")
+        tried = shared.to_numpy(dtype=np.float64)
+    n_tried = tried.shape[1]
+    moments = sharpe_moments(chosen)
+    daily_sharpe_variance = float(np.var(ranking_daily_sharpe(tried), ddof=1))
+    rho, rho_squared = average_correlation(tried), mean_squared_correlation(tried)
     # A trial that never trades adds no independent trial to the floor's count.
-    live = varying(x).shape[1]
+    live = varying(tried).shape[1]
     counts = _TrialCounts(
-        n_trials,
-        by_correlation=effective_trials(rho, n_trials),
-        by_eigenvalue=effective_trials(rho_squared, n_trials),
+        n_tried,
+        by_correlation=effective_trials(rho, n_tried),
+        by_eigenvalue=effective_trials(rho_squared, n_tried),
         fewest=min(effective_trials(rho, live), effective_trials(rho_squared, live)),
     )
 
@@ -252,8 +265,10 @@ def build_report(
         holdout=_holdout_check(trials, settings),
         walk_forward=_walk_forward_check(trials, data, settings),
         purged_cv=_purged_cv_check(trials, settings),
-        pbo=_pbo_check(x, settings, counts),
-        deflated_sharpe=_dsr_check(moments, daily_sharpe_variance, counts, rho),
+        pbo=_pbo_check(tried, settings, counts),
+        deflated_sharpe=_dsr_check(
+            moments, daily_sharpe_variance, counts, rho, _counted(earlier, shared)
+        ),
         track_record=_track_record_check(moments, years, settings.alpha),
         min_backtest_length=_min_backtest_check(
             counts.used, annualize(moments.daily_sharpe), years
@@ -429,6 +444,19 @@ class _TrialCounts:
         )
 
 
+def _counted(earlier: Sequence[tuple[str, pd.DataFrame]], shared: pd.DataFrame) -> str:
+    """The sentence that names the earlier sweeps counted, or nothing without them."""
+    if not earlier:
+        return ""
+    n, dates = shared.shape[1], pd.DatetimeIndex(shared.index)
+    sweeps = "; ".join(f"sweep {job_id}: {returns.shape[1]}" for job_id, returns in earlier)
+    return (
+        f" The {n} settings include {sum(r.shape[1] for _, r in earlier)} from earlier sweeps "
+        f"on the same data ({sweeps}), compared on the {len(dates):,} days from "
+        f"{dates[0].date()} to {dates[-1].date()} that all {n} share."
+    )
+
+
 def _pbo_check(x: npt.NDArray[np.float64], s: Settings, trials: _TrialCounts) -> rs.PBOCheck:
     result = cscv(x, s.blocks)
     counts, edges = logit_histogram(result.logits, result.n_trials)
@@ -457,7 +485,7 @@ def _pbo_check(x: npt.NDArray[np.float64], s: Settings, trials: _TrialCounts) ->
 
 
 def _dsr_check(
-    m: SharpeMoments, daily_sharpe_variance: float, trials: _TrialCounts, rho: float
+    m: SharpeMoments, daily_sharpe_variance: float, trials: _TrialCounts, rho: float, counted: str
 ) -> rs.DeflatedSharpeCheck:
     n_eff = trials.used
     low, high = sorted((trials.by_correlation, trials.by_eigenvalue))
@@ -469,15 +497,15 @@ def _dsr_check(
     sr0 = annualize(expected_max_sharpe(n_eff, daily_sharpe_variance))
     summary = (
         f"With {trials.n_trials} settings tried ({low:.0f} to {high:.0f} independent by two "
-        f"estimates; the larger is used), the chance that the best one's true Sharpe ratio "
-        f"beats the {sr0:.2f} expected from the luckiest of them by chance is "
+        f"estimates; the larger is used), the chance that the selected setting's true Sharpe "
+        f"ratio beats the {sr0:.2f} expected from the luckiest of them by chance is "
         f"{stated(dsr, PROBABILITY_LINES)}."
     )
     verdict, summary = trials.judge(probability_verdict(dsr), summary)
     return rs.DeflatedSharpeCheck(
         title="Deflated Sharpe ratio",
         verdict=verdict,
-        summary=summary,
+        summary=summary + counted,
         metrics=rs.DeflatedSharpeMetrics(
             dsr=dsr,
             sharpe=finite(annualize(m.daily_sharpe)),

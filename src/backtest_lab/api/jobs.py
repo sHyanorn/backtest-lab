@@ -8,17 +8,20 @@ import queue
 import sqlite3
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
+from backtest_lab.api.params import symbols
 from backtest_lab.engine.backtest import Costs
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.report import Settings, build_report
-from backtest_lab.validation.search import Grid, GridCancelled, run_grid
+from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Trials, run_grid
 
 if sys.platform == "win32":
     import msvcrt
@@ -164,6 +167,21 @@ class JobStore:
             (_now(), trial, json.dumps(params), verdict, job_id),
         )
 
+    def stored_returns(self, tickers: set[str]) -> Iterator[tuple[str, pd.DataFrame]]:
+        """Id and trial returns of every finished sweep that traded one of `tickers`, oldest
+        first, skipping those whose results were deleted."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM jobs WHERE status = 'done' ORDER BY rowid"
+            ).fetchall()
+        for row in rows:
+            directory = self.directory(row["id"]) / TRIALS_DIR
+            if not (directory / META_FILE).exists():
+                continue
+            meta = json.loads((directory / META_FILE).read_text(encoding="utf-8"))
+            if tickers & symbols(meta["strategy"], Grid.from_json(meta["grid"]).params(), "ticker"):
+                yield row["id"], Trials.load(directory).returns
+
     def failed(self, job_id: str, error: str) -> None:
         self._write(
             "UPDATE jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
@@ -173,6 +191,21 @@ class JobStore:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+
+def same_data(
+    dates: pd.Index, stored: Iterable[tuple[str, pd.DataFrame]], min_days: int
+) -> list[tuple[str, pd.DataFrame]]:
+    """The earlier sweeps a report counts (METHODS.md Section 5), taken oldest first: each
+    whose trials share at least `min_days` dates with this sweep's `dates` and with the
+    sweeps already counted."""
+    counted = []
+    for job_id, returns in stored:
+        shared = dates.intersection(returns.index)
+        if len(shared) >= min_days:
+            dates = shared
+            counted.append((job_id, returns))
+    return counted
 
 
 @dataclass(frozen=True)
@@ -234,7 +267,12 @@ class Runner:
                 progress=progress,
                 cancel=self._stop.is_set,
             )
-            report = build_report(trials, job.data, job.benchmark, Settings())
+            settings = Settings()
+            traded = symbols(job.strategy, trials.params, "ticker")
+            earlier = same_data(
+                trials.returns.index, store.stored_returns(traded), settings.min_days
+            )
+            report = build_report(trials, job.data, job.benchmark, settings, earlier)
             directory = store.directory(job.id)
             trials.save(directory / TRIALS_DIR)
             tmp = directory / (REPORT_FILE + ".tmp")

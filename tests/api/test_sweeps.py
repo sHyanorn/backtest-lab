@@ -3,6 +3,7 @@ import multiprocessing
 import re
 import sqlite3
 import time
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -12,13 +13,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backtest_lab.api import jobs, main
-from backtest_lab.api.jobs import STOPPED, JobStore
+from backtest_lab.api.jobs import STOPPED, TRIALS_DIR, JobStore, same_data
 from backtest_lab.api.main import create_app
 from backtest_lab.data.store import connect, load_prices, macro_series, write_parquet_atomic
 from backtest_lab.engine.backtest import Prices
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.report import Settings, build_report
-from backtest_lab.validation.search import Grid, run_grid
+from backtest_lab.validation.search import Grid, Trials, run_grid
 from tests.api.conftest import N_DAYS, local_client, write_cache
 from tests.factories import price_frame
 
@@ -50,15 +51,19 @@ def wait(client: TestClient, job_id: str, timeout: float = 120.0) -> dict[str, A
     raise AssertionError("sweep did not finish")
 
 
-def direct_report(data_dir: Path, grid: Grid, strategy: str, benchmark: str) -> bytes:
-    """The report computed without the API, as the demo runner does."""
+def direct_report(
+    data_dir: Path, grid: Grid, strategy: str, benchmark: str, earlier: Sequence[str] = ()
+) -> bytes:
+    """The report computed without the API, as the demo runner does, counting the stored
+    trials of the `earlier` sweeps."""
     con = connect(data_dir / "raw")
     data = MarketData(
         prices=load_prices(con, [benchmark]),
         macro={s: macro_series(con, s) for s in ("DGS10", "DGS3MO")},
     )
     trials = run_grid(strategy, grid, data, processes=1)
-    report = build_report(trials, data, benchmark, Settings())
+    stored = [(i, Trials.load(data_dir / "jobs" / i / TRIALS_DIR).returns) for i in earlier]
+    report = build_report(trials, data, benchmark, Settings(), stored)
     return (report.model_dump_json(indent=2) + "\n").encode()
 
 
@@ -76,6 +81,54 @@ def test_report_is_byte_identical_to_the_direct_pipeline(data_dir: Path, process
     assert status["selected_trial"] == body["selected"]["trial"]
     assert status["selected_params"] == body["selected"]["params"]
     assert status["verdict"] == body["overall"]["verdict"]
+
+
+def test_a_report_counts_the_trials_of_earlier_sweeps_on_the_same_data(tmp_path: Path) -> None:
+    write_cache(tmp_path)
+    axes = {"fast": [8, 15, 20], "slow": [60, 80]}
+    with local_client(create_app(tmp_path, processes=1)) as client:
+        first = wait(client, client.post("/api/sweeps", json=SWEEP).json()["id"])
+        second = wait(client, client.post("/api/sweeps", json=SWEEP | {"axes": axes}).json()["id"])
+        assert (first["status"], second["status"]) == ("done", "done")
+        report = client.get(f"/api/sweeps/{second['id']}/report")
+    dsr = report.json()["checks"]["deflated_sharpe"]
+    assert dsr["metrics"]["n_trials"] == 4 + 6
+    grid = Grid.of(axes, {"ticker": "SPY", "allow_short": False})
+    alone = json.loads(direct_report(tmp_path, grid, "ma_crossover", "SPY"))
+    assert alone["checks"]["deflated_sharpe"]["metrics"]["n_trials"] == 6
+    assert dsr["metrics"]["dsr"] < alone["checks"]["deflated_sharpe"]["metrics"]["dsr"]
+    assert f"earlier sweeps on the same data (sweep {first['id']}: 4)" in dsr["summary"]
+    assert report.content == direct_report(tmp_path, grid, "ma_crossover", "SPY", [first["id"]])
+
+
+def test_a_report_does_not_count_sweeps_on_other_data(tmp_path: Path) -> None:
+    write_cache(tmp_path, n=3400)
+    day = pd.bdate_range("2010-01-04", periods=3400).date.astype(str)
+    with local_client(create_app(tmp_path, processes=1)) as client:
+
+        def run(sweep: dict[str, Any]) -> str:
+            status = wait(client, client.post("/api/sweeps", json=sweep).json()["id"])
+            assert status["status"] == "done", status
+            return str(status["id"])
+
+        run(SWEEP | {"end": day[1650]})  # ends before the last sweep's dates start
+        run(SWEEP | {"fixed": {"ticker": "IEF"}})
+        run(SWEEP | {"start": day[900], "end": day[2600]})  # too few days in common
+        last = run(SWEEP | {"start": day[1700]})
+        dsr = client.get(f"/api/sweeps/{last}/report").json()["checks"]["deflated_sharpe"]
+    assert dsr["metrics"]["n_trials"] == 4
+    assert "earlier sweeps" not in dsr["summary"]
+
+
+def test_earlier_sweeps_count_oldest_first_while_all_trials_share_enough_days() -> None:
+    days = pd.bdate_range("2010-01-04", periods=3000)
+
+    def returns(first: int, end: int) -> pd.DataFrame:
+        return pd.DataFrame(0.0, index=days[first:end], columns=pd.RangeIndex(2))
+
+    stored = [("a", returns(0, 2000)), ("b", returns(1000, 3000)), ("c", returns(0, 1600))]
+    # b shares 1,000 days with the trials of this sweep and of a
+    assert [i for i, _ in same_data(days, stored, 1512)] == ["a", "c"]
 
 
 def test_report_states_default_parameters(client: TestClient) -> None:
@@ -288,7 +341,7 @@ def test_restart_keeps_finished_sweeps_fails_the_interrupted_one_and_runs_the_qu
         assert "restarted" in interrupted["error"]
         assert wait(client, waiting)["status"] == "done"
         assert client.get(f"/api/sweeps/{waiting}/report").content == direct_report(
-            tmp_path, GRID, "ma_crossover", "SPY"
+            tmp_path, GRID, "ma_crossover", "SPY", [done["id"]]
         )
         # A stored request the server can no longer check fails instead of blocking the start.
         assert client.get(f"/api/sweeps/{stale}").json()["status"] == "failed"

@@ -59,7 +59,7 @@ uv run uvicorn backtest_lab.api.main:app --host 127.0.0.1
 cd web && npm ci && npm run dev                      # http://localhost:5173
 ```
 
-With the API running, the dashboard adds a Custom sweep view that runs a parameter search and renders its report. Without it, the dashboard shows the committed results, as the public site does. The registered results in `results/demo/` are not regenerated ([D032](docs/DECISIONS.md#d032-the-demo-results-stay-frozen-the-weekly-workflow-only-updates-data)); to rerun the searches into another directory:
+With the API running, the dashboard adds a Custom sweep view that runs a parameter search and renders its report, which also counts the trials of earlier sweeps on the same data ([D048](docs/DECISIONS.md#d048-a-sweeps-report-counts-earlier-sweeps-on-the-same-data)). Without it, the dashboard shows the committed results, as the public site does. The registered results in `results/demo/` are not regenerated ([D032](docs/DECISIONS.md#d032-the-demo-results-stay-frozen-the-weekly-workflow-only-updates-data)); to rerun the searches into another directory:
 
 ```bash
 uv run python -m backtest_lab.validation.demo --out /tmp/rerun

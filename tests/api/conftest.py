@@ -35,11 +35,11 @@ def write_cache(root: Path, n: int = N_DAYS) -> None:
         write_parquet_atomic(frame, root / "raw" / "macro" / f"{series_id}.parquet")
 
 
-@pytest.fixture(scope="session")
-def data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    root = tmp_path_factory.mktemp("data")
-    write_cache(root)
-    return root
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    """A cache with no sweeps: a report counts the earlier sweeps on the same data."""
+    write_cache(tmp_path)
+    return tmp_path
 
 
 def local_client(app: FastAPI) -> TestClient:
