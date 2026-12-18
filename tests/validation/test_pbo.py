@@ -137,6 +137,18 @@ def test_identical_trials_tie_in_every_split() -> None:
     assert (result.logits == 0).all()
 
 
+def test_trials_equal_on_a_union_tie_there() -> None:
+    # Trials 0 and 1 differ only in the last block, so they tie on every union without it:
+    # the first wins in sample and out-of-sample ranks are averaged (METHODS Section 4).
+    a = [0.005, 0.01, 0.005, -0.011, 0.011, 0.006, -0.003, 0.008, 0.006, 0.005, 0.002, 0.007]
+    b = [*a[:9], -0.005, 0.0, -0.003]
+    c = [0.007, 0.001, -0.002, -0.007, -0.002, 0.001, -0.002, 0.014, 0.011, -0.026, -0.018, -0.001]
+    result = cscv(np.column_stack([a, b, c]), blocks=4)
+    assert result.winners.tolist() == [0] * 6
+    np.testing.assert_allclose(result.logits, np.log([3, 3, 5 / 3, 3, 5 / 3, 5 / 3]))
+    assert result.pbo == 0.0
+
+
 def test_rejects_invalid_inputs() -> None:
     with pytest.raises(ValueError, match="even"):
         cscv(_noise(0), blocks=15)

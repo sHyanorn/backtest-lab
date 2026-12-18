@@ -43,21 +43,22 @@ def _union_sum(blocks: npt.NDArray[np.intp], values: Matrix) -> Matrix:
 
 
 def _union_daily_sharpe(
-    blocks: npt.NDArray[np.intp], length: int, centre: Matrix, dev: Matrix, m2: Matrix
+    blocks: npt.NDArray[np.intp], length: int, means: Matrix, m2: Matrix
 ) -> Matrix:
     """Daily Sharpe ratio of each column over each union of blocks (rows of `blocks`).
 
-    Uses per-block means as deviations `dev` from a per-column `centre` and per-block
-    sums of squared deviations `m2`, so a constant column has zero variance up to
-    rounding instead of the cancellation error of raw sums of squares.
+    Uses only the blocks' means and sums of squared deviations `m2`, added in block order,
+    so columns equal on a union get equal values there, and a constant column has zero
+    variance up to rounding instead of the cancellation error of raw sums of squares.
     """
     k = blocks.shape[1]
-    count = k * length
-    dev_bar = _union_sum(blocks, dev) / k
-    total_m2 = _union_sum(blocks, m2) + length * _union_sum(blocks, dev**2) - count * dev_bar**2
-    std = np.sqrt(np.maximum(total_m2, 0.0) / (count - 1))
+    mean = _union_sum(blocks, means) / k
+    spread = (means[blocks[:, 0]] - mean) ** 2
+    for j in range(1, k):
+        spread += (means[blocks[:, j]] - mean) ** 2
+    std = np.sqrt((_union_sum(blocks, m2) + length * spread) / (k * length - 1))
     with np.errstate(divide="ignore", invalid="ignore"):
-        sr = np.where(std >= ZERO_TOL, (centre + dev_bar) / std, np.nan)
+        sr = np.where(std >= ZERO_TOL, mean / std, np.nan)
     return np.nan_to_num(sr, nan=0.0)  # a NaN Sharpe ranks as 0
 
 
@@ -97,20 +98,18 @@ def cscv(returns: npt.ArrayLike, blocks: int) -> CSCV:
     if length < 2 or n < 2:
         raise ValueError("need at least two rows per block and two trials")
     split = x[t - blocks * length :].reshape(blocks, length, n)
-    centre = x[t - blocks * length :].mean(axis=0)
     means = split.mean(axis=1)
     m2 = ((split - means[:, None, :]) ** 2).sum(axis=1)
-    dev = means - centre
 
     halves = list(itertools.combinations(range(blocks), blocks // 2))
     chosen = np.array(halves)
     rest = np.array([[b for b in range(blocks) if b not in half] for half in halves])
-    logits, is_sr, oos_sr = np.empty(len(halves)), np.empty(len(halves)), np.empty(len(halves))
+    logits, is_sr, oos_sr = (np.full(len(halves), np.nan) for _ in range(3))
     winners = np.empty(len(halves), dtype=np.intp)
     for lo in range(0, len(halves), CHUNK):
         out = slice(lo, lo + CHUNK)
-        is_perf = _union_daily_sharpe(chosen[out], length, centre, dev, m2)
-        oos_perf = _union_daily_sharpe(rest[out], length, centre, dev, m2)
+        is_perf = _union_daily_sharpe(chosen[out], length, means, m2)
+        oos_perf = _union_daily_sharpe(rest[out], length, means, m2)
         rows, winner = np.arange(len(is_perf)), np.argmax(is_perf, axis=1)
         logits[out], winners[out] = selection_logits(is_perf, oos_perf), winner
         is_sr[out], oos_sr[out] = is_perf[rows, winner], oos_perf[rows, winner]
