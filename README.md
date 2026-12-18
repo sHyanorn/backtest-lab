@@ -65,6 +65,12 @@ With the API running, the dashboard adds a Custom sweep view that runs a paramet
 uv run python -m backtest_lab.validation.demo --out /tmp/rerun
 ```
 
+To use prices of your own, put each ticker's in a CSV file named after it, with a header row naming the columns `date`, `open`, `high`, `low`, `close` and optionally `volume`, then one row per trading day, oldest first, dates as YYYY-MM-DD and prices adjusted for splits and dividends. The import runs the same quality checks as fetched prices and refuses a file that breaks the format, naming its row and what was expected ([D050](docs/DECISIONS.md#d050-prices-from-a-csv-file)); a restarted API offers the new tickers:
+
+```bash
+uv run python -m backtest_lab.data.update --csv XYZ.csv   # XYZ into data/
+```
+
 A search also takes a strategy of your own, written like those in `src/backtest_lab/strategies/`: a frozen dataclass whose fields are the parameters, with a `warmup` and the target `weights` decided at each close ([D049](docs/DECISIONS.md#d049-strategies-outside-the-registry)). With prices in `data/`, save this as `above_average.py` and run `uv run python above_average.py`:
 
 ```python

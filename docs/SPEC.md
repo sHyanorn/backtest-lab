@@ -28,7 +28,7 @@ Three searches on SPY from 1993 to 2026, fixed in advance (D021): a moving-avera
 ### Required
 
 - Data layer
-  - Daily prices: US equity index ETFs and several large-cap stocks, sourced from yfinance
+  - Daily prices: US equity index ETFs and several large-cap stocks, sourced from yfinance, and the user's own prices imported from CSV files (D050)
   - Macro data: FRED (interest rates, inflation, unemployment) via the keyless fredgraph CSV download
   - Stored as Parquet, queried with DuckDB
   - Data quality checks: missing values, abnormal jumps, price adjustment consistency

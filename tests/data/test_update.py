@@ -2,12 +2,17 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from backtest_lab.data import update
 from backtest_lab.data.fetch import FetchError
-from backtest_lab.data.store import write_parquet_atomic
-from tests.factories import price_frame
+from backtest_lab.data.store import connect, load_prices, raw_dir, write_parquet_atomic
+from backtest_lab.engine.backtest import Prices
+from backtest_lab.strategies import MarketData
+from backtest_lab.validation.search import Grid, run_grid
+from tests.factories import price_frame, synthetic_market
 
 
 def _fake_price(fail: set[str]) -> Any:
@@ -74,3 +79,81 @@ def test_macro_failure_and_corrupt_cache_are_reported(tmp_path: Path) -> None:
     assert report["ok"] is False
     assert set(report["fetch_failures"]) == {"TLT", "DGS10"}
     assert report["fetch_failures"]["DGS10"] == "HTTPError: 503"
+
+
+def _bars(prices: Prices) -> pd.DataFrame:
+    """The CSV layout of SPY's opens and closes, with highs and lows around them."""
+    o, c = prices.open["SPY"], prices.close["SPY"]
+    return pd.DataFrame(
+        {
+            "date": pd.DatetimeIndex(c.index).strftime("%Y-%m-%d"),
+            "open": o,
+            "high": np.maximum(o, c) * 1.01,
+            "low": np.minimum(o, c) * 0.99,
+            "close": c,
+            "volume": 1000.0,
+        }
+    )
+
+
+def _import(tmp_path: Path, name: str, text: str) -> int:
+    (tmp_path / name).write_text(text, encoding="utf-8", newline="")
+    return update.main(["--data-dir", str(tmp_path / "data"), "--csv", str(tmp_path / name)])
+
+
+def test_a_grid_on_csv_prices_equals_the_grid_on_the_same_prices_in_memory(
+    tmp_path: Path,
+) -> None:
+    prices = synthetic_market(n=300, seed=4).prices
+    assert _import(tmp_path, "XYZ.csv", _bars(prices).to_csv(index=False)) == 0
+    imported = MarketData(load_prices(connect(raw_dir(tmp_path / "data")), ["XYZ"]))
+    in_memory = MarketData(
+        Prices(
+            open=prices.open.set_axis(["XYZ"], axis=1), close=prices.close.set_axis(["XYZ"], axis=1)
+        )
+    )
+    grid = Grid.of(
+        {"fast": [5, 10], "slow": [20, 40], "allow_short": [False, True]}, {"ticker": "XYZ"}
+    )
+    own = run_grid("ma_crossover", grid, imported, processes=1)
+    given = run_grid("ma_crossover", grid, in_memory, processes=1)
+    pd.testing.assert_frame_equal(
+        own.returns, given.returns, check_exact=True, check_names=False, check_freq=False
+    )
+    assert own.starts == given.starts
+
+
+GOOD = "date,open,high,low,close\n2024-01-02,10,11,9,10.5\n2024-01-03,10.5,11,10,10.8\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("Date,Open,High,Low,Close\n2024-01-02,10,11,9,10.5\n", "row 1: expected the columns"),
+        ("date,open,high,low,close,adj_close\n2024-01-02,10,11,9,10.5,10\n", "row 1: expected"),
+        (GOOD + "01/04/2024,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
+        (GOOD + "2024-02-30,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
+        (GOOD + "2024-01-03,10.8,11,10,10.9\n", "row 4: expected a date after 2024-01-03"),
+        (GOOD + "2024-01-04,10.8,11,,10.9\n", "row 4: expected a number for low, got ''"),
+        (GOOD + "\n2024-01-04,10.8,11,10\n", "row 5: expected 5 fields, got 4"),
+    ],
+)
+def test_a_csv_that_breaks_the_format_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, message: str
+) -> None:
+    assert _import(tmp_path, "XYZ.csv", text) == 1
+    err = capsys.readouterr().err
+    assert f"{tmp_path / 'XYZ.csv'}, {message}" in err
+    assert not (tmp_path / "data").exists()  # nothing is stored
+
+
+def test_csv_prices_pass_the_quality_checks(tmp_path: Path) -> None:
+    assert _import(tmp_path, "XYZ.csv", GOOD) == 0
+    report = json.loads((tmp_path / "data" / "reports" / "quality.json").read_text("utf-8"))
+    assert report["ok"] is True
+    high_below_close = GOOD + "2024-01-04,10.8,11,10,11.5\n"
+    assert _import(tmp_path, "XYZ.csv", high_below_close) == 1
+    report = json.loads((tmp_path / "data" / "reports" / "quality.json").read_text("utf-8"))
+    assert [(i["check"], i["symbol"], i["date"]) for i in report["issues"]] == [
+        ("ohlc", "XYZ", "2024-01-04")
+    ]

@@ -1,8 +1,11 @@
 """Fetch all data, run quality checks and write a report.
 
 Usage: python -m backtest_lab.data.update [--data-dir data] [--full]
+       python -m backtest_lab.data.update [--data-dir data] --csv FILE [FILE ...]
 
-Exits non-zero if any fetch failed or any quality check found an error.
+With --csv, each file's prices are stored under the ticker its name gives (XYZ.csv is
+XYZ) and checked instead of fetching (D050). Exits non-zero if any fetch failed, a CSV
+file was refused or any quality check found an error.
 """
 
 import argparse
@@ -86,13 +89,31 @@ def run(
     return build_report(issues, failures)
 
 
+def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
+    """Store the prices of each CSV file once all of them are read, then check them."""
+    frames = {path.stem: prices.read_csv(path) for path in files}
+    for ticker, df in frames.items():
+        prices.save(df, raw_dir(data_dir), ticker)
+    return build_report(check_prices(frames), {})
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--full", action="store_true", help="ignore the cache")
+    parser.add_argument(
+        "--csv", type=Path, nargs="+", metavar="FILE", help="import prices instead of fetching"
+    )
     args = parser.parse_args(argv)
 
-    report = run(args.data_dir, full=args.full)
+    if args.csv:
+        try:
+            report = import_csv(args.data_dir, args.csv)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    else:
+        report = run(args.data_dir, full=args.full)
     path = args.data_dir / "reports" / "quality.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")

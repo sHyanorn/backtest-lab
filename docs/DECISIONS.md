@@ -357,3 +357,9 @@
 - Searches and walk-forward analysis looked strategies up by name in the registry, so a user could test only the five built-in strategies
 - `run_grid` now also takes a strategy class written like the registered ones: a frozen dataclass whose fields are the parameters, with `warmup` and `weights`. Walk-forward analysis builds the class from the trials, and `trials.json` and the report record its class name. Registered names work as before
 - Worker processes import the class from its module, so it must be defined at the top level of a module or script; `processes=1` runs the trials in the calling process, as a notebook needs
+
+## D050 Prices from a CSV file
+- Date: 2026-12-18
+- Prices came only from yfinance, so a user could not test a strategy on prices of their own
+- `data.update --csv FILE` stores each file's bars under the ticker its file name gives (`XYZ.csv` is XYZ) in place of fetching, and runs the price checks of D011 on the imported files together, so their stale and gap checks compare them with each other. A file has a header row naming the columns date, open, high, low, close and optionally volume, in any order, then one row per trading day, oldest first, with the date as YYYY-MM-DD and a number in every other field. Prices are used as given, so they should already be adjusted for splits and dividends; the adjusted close is the close
+- A file that breaks the format is refused with a message that names the file, the row and what was expected, and no file of the import is stored

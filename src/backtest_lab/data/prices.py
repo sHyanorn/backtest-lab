@@ -1,9 +1,11 @@
-"""Daily prices from Yahoo Finance with an incremental Parquet cache (see D006)."""
+"""Daily prices from Yahoo Finance (D006) or a CSV file (D050) in a Parquet cache."""
 
+import csv
 from collections.abc import Callable
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import NoReturn
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -28,6 +30,7 @@ _YF_COLUMNS = {
 # history was rewritten by a new split or dividend and is fetched in full.
 OVERLAP_ROWS = 10
 REL_TOL = 1e-5
+CSV_COLUMNS = ("date", "open", "high", "low", "close")  # and optionally volume
 
 type Fetcher = Callable[[str, date | None, date], pd.DataFrame]
 
@@ -64,6 +67,61 @@ def download(ticker: str, start: date | None, end: date) -> pd.DataFrame:
         return normalize(raw)
 
     return with_retries(call, ticker)
+
+
+def read_csv(path: Path) -> pd.DataFrame:
+    """Daily bars from a CSV file in the cached layout (D050).
+
+    The header names the columns date, open, high, low, close and optionally volume, in
+    any order. Each row is a trading day, oldest first, with the date as YYYY-MM-DD and
+    a number in every other field; blank rows are skipped. Prices are used as given: the
+    adjusted close is the close, with no dividends or splits.
+    """
+
+    def refuse(row: int, expected: str) -> NoReturn:
+        raise ValueError(f"{path}, row {row}: expected {expected}")
+
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.reader(f))
+    header = rows[0] if rows else []
+    if sorted(header) not in (sorted(CSV_COLUMNS), sorted([*CSV_COLUMNS, "volume"])):
+        got = ",".join(header)
+        refuse(1, f"the columns {', '.join(CSV_COLUMNS)} and optionally volume, got {got!r}")
+    dates: list[date] = []
+    values: list[list[float]] = []
+    for row_number, row in enumerate(rows[1:], start=2):
+        if not row:
+            continue
+        if len(row) != len(header):
+            refuse(row_number, f"{len(header)} fields, got {len(row)}")
+        fields = dict(zip(header, row, strict=True))
+        text = fields.pop("date")
+        try:
+            day = datetime.strptime(text, "%Y-%m-%d").date()
+        except ValueError:
+            refuse(row_number, f"a date as YYYY-MM-DD, got {text!r}")
+        if dates and day <= dates[-1]:
+            refuse(row_number, f"a date after {dates[-1]}, got {text!r}")
+        dates.append(day)
+        numbers = []
+        for name, value in fields.items():
+            try:
+                numbers.append(float(value))
+            except ValueError:
+                refuse(row_number, f"a number for {name}, got {value!r}")
+        values.append(numbers)
+    df = pd.DataFrame(values, columns=[c for c in header if c != "date"], dtype="float64")
+    df.index = pd.DatetimeIndex(dates, name="date").as_unit("us")
+    return df.assign(adj_close=df["close"], dividends=0.0, splits=0.0).reindex(
+        columns=PRICE_COLUMNS
+    )
+
+
+def save(data: pd.DataFrame, root: Path, ticker: str) -> None:
+    """Write the ticker's bars to its file under the raw directory `root`."""
+    out = data.reset_index()
+    out.insert(0, "ticker", ticker)
+    write_parquet_atomic(out, price_file(root, ticker))
 
 
 def exchange_today() -> date:
@@ -109,7 +167,5 @@ def update_ticker(
             kind = UpdateKind.INCREMENTAL
     if data.index.has_duplicates:
         raise FetchError(ticker, "duplicate dates in fetched data")
-    out = data.reset_index()
-    out.insert(0, "ticker", ticker)
-    write_parquet_atomic(out, path)
+    save(data, root, ticker)
     return kind
