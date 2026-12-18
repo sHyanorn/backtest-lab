@@ -118,7 +118,7 @@ if __name__ == "__main__":  # the search's worker processes import this file
     print(build_report(trials, data, "SPY").overall.summary)
 ```
 
-In a notebook, pass `processes=1` to `run_grid`, since worker processes import the class from a file.
+In a notebook, `run_grid` runs the trials in the calling process and warns that it does, since worker processes import the class from a file.
 
 Tests and checks:
 

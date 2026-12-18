@@ -1,5 +1,8 @@
 import json
 import multiprocessing
+import subprocess
+import sys
+import warnings
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,6 +17,41 @@ from backtest_lab.validation.sensitivity import neighbours
 from tests.factories import synthetic_market
 
 GRID = Grid.of({"fast": [5, 10], "slow": [20, 40], "allow_short": [False, True]}, {"ticker": "SPY"})
+ROOT = Path(__file__).parents[2]
+
+# A strategy defined as in a notebook: in a __main__ that has no file to import.
+NOTEBOOK = """
+from dataclasses import dataclass
+
+import pandas as pd
+
+from backtest_lab.strategies import MarketData
+from backtest_lab.validation.search import Grid, run_grid
+from tests.factories import synthetic_market
+
+
+@dataclass(frozen=True)
+class AboveAverage:
+    ticker: str = "SPY"
+    days: int = 20
+
+    @property
+    def warmup(self) -> int:
+        return self.days - 1
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        average = close.rolling(self.days).mean()
+        return (close > average).astype(float).where(average.notna()).to_frame(self.ticker)
+
+
+data = synthetic_market(n=200)
+grid = Grid.of({"days": [5, 10, 20]})
+one = run_grid(AboveAverage, grid, data, processes=1)
+two = run_grid(AboveAverage, grid, data, processes=2)
+pd.testing.assert_frame_equal(two.returns, one.returns, check_exact=True)
+assert two.starts == one.starts
+"""
 
 
 def test_grid_enumerates_last_axis_fastest() -> None:
@@ -94,6 +132,18 @@ def test_results_do_not_depend_on_the_number_of_processes() -> None:
     two = run_grid("ma_crossover", GRID, data, processes=2)
     pd.testing.assert_frame_equal(one.returns, two.returns, check_exact=True)
     assert one.starts == two.starts
+
+
+def test_a_strategy_the_workers_cannot_load_runs_in_this_process() -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", NOTEBOOK], cwd=ROOT, capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    warning = "worker processes cannot load AboveAverage, so its trials run in this process"
+    assert done.stderr.count(f"UserWarning: {warning}\n") == 1
+    # A class the workers can import runs in them, without the warning.
+    with warnings.catch_warnings(action="error"):
+        run_grid(MovingAverageCrossover, GRID, synthetic_market(n=100), processes=2)
 
 
 def test_progress_reports_every_trial() -> None:

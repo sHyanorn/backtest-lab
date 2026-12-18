@@ -8,8 +8,10 @@ import json
 import math
 import multiprocessing
 import os
+import pickle
 import signal
 import threading
+import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -231,6 +233,30 @@ def _worker_backtest(job: tuple[StrategyRef, Params]) -> TrialOutput:
     return backtest(*job, *_worker_state)
 
 
+def _loads(blob: bytes) -> bool:
+    try:
+        pickle.loads(blob)
+    except AttributeError, ImportError:
+        return False
+    return True
+
+
+def _workers_load(pool: ProcessPoolExecutor, workers: int, strategy: StrategyRef) -> bool:
+    """Whether the pool's workers can load `strategy`, which jobs carry by reference.
+
+    A class defined in a notebook or with `python -c` pickles here but is missing from
+    the workers' `__main__`, so the workers themselves load it, one call each so that
+    they start together.
+    """
+    if isinstance(strategy, str):
+        return True
+    try:
+        blob = pickle.dumps(strategy)
+    except pickle.PicklingError:  # such as a class defined inside a function
+        return False
+    return all(load.result() for load in [pool.submit(_loads, blob) for _ in range(workers)])
+
+
 def run_grid(
     strategy: StrategyRef,
     grid: Grid,
@@ -243,8 +269,9 @@ def run_grid(
 ) -> Trials:
     """Backtest every grid point; results do not depend on `processes`.
 
-    `strategy` is a registered name or a strategy class; worker processes import the
-    class, so it must be defined at the top level of a module or script (D049).
+    `strategy` is a registered name or a strategy class. Worker processes import the
+    class from its module; one they cannot load, such as a class defined in a notebook,
+    runs in this process with a warning (D049, D053).
 
     Each trial is a deterministic function of its parameters, and results are
     collected in grid order. `progress(done, total)` is called after each trial.
@@ -269,14 +296,15 @@ def run_grid(
             if cancel is not None and cancel() and len(outputs) < len(jobs):
                 raise GridCancelled(f"cancelled after {len(outputs)} of {len(jobs)} trials")
 
-    if workers == 1:
-        collect(backtest(s, p, data, costs) for s, p in jobs)
-    else:
+    pooled = workers > 1
+    if pooled:
         chunksize = max(1, len(jobs) // (4 * workers))
         before = set(multiprocessing.active_children())
         pool = ProcessPoolExecutor(workers, initializer=_init_worker, initargs=(data, costs))
         try:
-            collect(pool.map(_worker_backtest, jobs, chunksize=chunksize))
+            pooled = _workers_load(pool, workers, strategy)
+            if pooled:
+                collect(pool.map(_worker_backtest, jobs, chunksize=chunksize))
         except BaseException:
             pool.terminate_workers()  # do not wait for trials already handed out
             for proc in set(multiprocessing.active_children()) - before:
@@ -284,6 +312,12 @@ def run_grid(
             raise
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
+        if not pooled:
+            name = strategy_name(strategy)
+            message = f"worker processes cannot load {name}, so its trials run in this process"
+            warnings.warn(message, stacklevel=2)
+    if not pooled:
+        collect(backtest(s, p, data, costs) for s, p in jobs)
 
     starts = [start for _, start in outputs]
     never = [i for i, start in enumerate(starts) if start is None]

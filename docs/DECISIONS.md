@@ -356,7 +356,7 @@
 - Date: 2026-12-18
 - Searches and walk-forward analysis looked strategies up by name in the registry, so a user could test only the five built-in strategies
 - `run_grid` now also takes a strategy class written like the registered ones: a frozen dataclass whose fields are the parameters, with `warmup` and `weights`. Walk-forward analysis builds the class from the trials, and `trials.json` and the report record its class name. Registered names work as before
-- Worker processes import the class from its module, so it must be defined at the top level of a module or script; `processes=1` runs the trials in the calling process, as a notebook needs
+- Worker processes import the class from its module; a class they cannot load, such as one defined in a notebook, runs in the calling process (D053)
 
 ## D050 Prices from a CSV file
 - Date: 2026-12-18
@@ -376,3 +376,9 @@
 - One daily cash rate for every day (D051) cannot show what cash earned when it was held: the 3-month Treasury yield averaged under 0.2% a year from 2009 to 2015 and in 2021, and 4.5% in 2007 and 5.3% in 2023
 - `Prices.cash_rate` also takes one rate per price date, and `MarketData.with_cash_rate` and the API's `cash_rate` take a daily rate of at most 0.001 in size, which keeps out yearly and percent figures, or "DGS3MO". With DGS3MO the night after each close earns the newest yield published by that close (D010), in percent a year, divided by 100 and by 252 trading days; over holidays and missing values the newest yield carries forward, and a price date with no yield observed in the 7 days before it, the age at which D011 calls a daily series stale, is refused with its date
 - `trials.json` and the report record the rate, the number or the series id, so a result can be reproduced from its saved files, and a sweep's configuration (D048) includes it, so sweeps that differ only in the rate count as separate trials. Reports have `schema_version` 1.2; files written before record no rate and read as 0, and a report refuses data whose rate differs from its trials', so the benchmark and walk-forward analysis earn the rate the trials did
+
+## D053 A strategy the worker processes cannot load runs in the calling process
+- Date: 2026-12-18
+- A strategy class defined in a notebook or with `python -c` belongs to a `__main__` that worker processes started by forkserver or spawn cannot import, so `run_grid` stopped with BrokenProcessPool unless the caller passed `processes=1` (D049)
+- Before handing out trials, `run_grid` pickles the class by reference and has each worker load it; when that fails, it runs the trials in the calling process and warns in one line that it does. The workers decide because the class also pickles in the calling process when they cannot find it, and a test of `__main__` would be wrong under fork and for a class a script defines under `if __name__ == "__main__"`
+- The trials are the same as with `processes=1`, and registered names skip the check, so sweeps and the registered studies run as before
