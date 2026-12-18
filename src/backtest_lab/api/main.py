@@ -43,7 +43,7 @@ from backtest_lab.engine.metrics import ANNUALIZATION
 from backtest_lab.strategies import STRATEGIES
 from backtest_lab.validation import report_schema as rs
 from backtest_lab.validation.report import Settings, metrics_model, weekly_curve
-from backtest_lab.validation.search import Grid, Param, Params
+from backtest_lab.validation.search import Grid, Param, Params, process_cpu_count
 
 # Another site's page can point its own name at 127.0.0.1 and call the API from a
 # browser; the Host header it sends is that name.
@@ -170,7 +170,7 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
     if processes is None:
         env = os.environ.get("BACKTEST_LAB_PROCESSES")
         # Each worker holds a copy of the market data and the engine's buffers (D017).
-        processes = int(env) if env else min(os.process_cpu_count() or 1, DEFAULT_PROCESSES)
+        processes = int(env) if env else min(process_cpu_count() or 1, DEFAULT_PROCESSES)
     if processes < 1:
         raise ValueError("BACKTEST_LAB_PROCESSES must be at least 1")
 

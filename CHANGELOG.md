@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here, in the form of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). Each line names its commits.
 
+## [Unreleased]
+
+### Changed
+
+- Needs Python 3.12 or later, where 0.2.0 needed 3.14; CI runs the lint and the tests on 3.12, 3.13 and 3.14 (D054)
+
 ## [0.2.0] - 2026-12-18
 
 Changes since 0.1.0.

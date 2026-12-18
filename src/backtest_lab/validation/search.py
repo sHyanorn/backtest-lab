@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import pickle
 import signal
+import sys
 import threading
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -73,7 +74,7 @@ class Grid:
         axes: Mapping[str, Sequence[Param]],
         fixed: Mapping[str, Param] | None = None,
         categorical: Sequence[str] = (),
-    ) -> Grid:
+    ) -> "Grid":
         return cls(
             axes=tuple((name, tuple(values)) for name, values in axes.items()),
             fixed=tuple((fixed or {}).items()),
@@ -122,7 +123,7 @@ class Grid:
         return out
 
     @classmethod
-    def from_json(cls, obj: Mapping[str, Any]) -> Grid:
+    def from_json(cls, obj: Mapping[str, Any]) -> "Grid":
         return cls.of(obj["axes"], obj["fixed"], obj.get("categorical", ()))
 
 
@@ -170,7 +171,7 @@ class Trials:
         (directory / META_FILE).write_text(text, encoding="utf-8", newline="\n")
 
     @classmethod
-    def load(cls, directory: Path) -> Trials:
+    def load(cls, directory: Path) -> "Trials":
         meta = json.loads((directory / META_FILE).read_text(encoding="utf-8"))
         if meta["format_version"] != FORMAT_VERSION:
             raise ValueError(f"unsupported format version {meta['format_version']}")
@@ -200,6 +201,15 @@ def backtest(strategy: StrategyRef, params: Params, data: MarketData, costs: Cos
     """Net returns over all price dates after the first, and the first live date."""
     result = run(strategy_class(strategy)(**params).weights(data), data.prices, costs)
     return result.returns.to_numpy(dtype=np.float64), result.start
+
+
+def process_cpu_count() -> int | None:
+    """The number of CPUs this process may use: `os.process_cpu_count()` from Python 3.13."""
+    if sys.version_info >= (3, 13):
+        return os.process_cpu_count()
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count()
 
 
 # Market data and costs in each worker process, set once by the pool initializer
@@ -236,7 +246,7 @@ def _worker_backtest(job: tuple[StrategyRef, Params]) -> TrialOutput:
 def _loads(blob: bytes) -> bool:
     try:
         pickle.loads(blob)
-    except AttributeError, ImportError:
+    except (AttributeError, ImportError):
         return False
     return True
 
@@ -255,6 +265,26 @@ def _workers_load(pool: ProcessPoolExecutor, workers: int, strategy: StrategyRef
     except pickle.PicklingError:  # such as a class defined inside a function
         return False
     return all(load.result() for load in [pool.submit(_loads, blob) for _ in range(workers)])
+
+
+def _start_pool(workers: int, data: MarketData, costs: Costs) -> ProcessPoolExecutor:
+    method = multiprocessing.get_start_method()
+    if method == "fork" and sys.version_info < (3, 14):
+        # The default from Python 3.14: fork can deadlock a process with threads (D054).
+        method = "forkserver"
+    context = multiprocessing.get_context(method)
+    return ProcessPoolExecutor(workers, context, initializer=_init_worker, initargs=(data, costs))
+
+
+def _terminate_workers(pool: ProcessPoolExecutor) -> None:
+    """`pool.terminate_workers()`, which Python 3.14 added."""
+    if sys.version_info >= (3, 14):
+        pool.terminate_workers()
+        return
+    started = list(pool._processes.values())
+    pool.shutdown(wait=False, cancel_futures=True)
+    for proc in started:
+        proc.terminate()
 
 
 def run_grid(
@@ -283,7 +313,7 @@ def run_grid(
     params = grid.params()
     for p in params:  # fail on an invalid combination before any work
         cls(**p)
-    workers = min(processes or os.process_cpu_count() or 1, len(params))
+    workers = min(processes or process_cpu_count() or 1, len(params))
     jobs = [(strategy, p) for p in params]
 
     outputs: list[TrialOutput] = []
@@ -300,13 +330,13 @@ def run_grid(
     if pooled:
         chunksize = max(1, len(jobs) // (4 * workers))
         before = set(multiprocessing.active_children())
-        pool = ProcessPoolExecutor(workers, initializer=_init_worker, initargs=(data, costs))
+        pool = _start_pool(workers, data, costs)
         try:
             pooled = _workers_load(pool, workers, strategy)
             if pooled:
                 collect(pool.map(_worker_backtest, jobs, chunksize=chunksize))
         except BaseException:
-            pool.terminate_workers()  # do not wait for trials already handed out
+            _terminate_workers(pool)  # do not wait for trials already handed out
             for proc in set(multiprocessing.active_children()) - before:
                 proc.join(timeout=10)
             raise

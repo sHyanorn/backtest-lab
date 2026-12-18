@@ -19,6 +19,7 @@
 ## D005 Python 3.14
 - Date: 2026-11-07
 - Rationale: numpy, pandas, pyarrow, scipy and duckdb all ship 3.14 wheels; 3.15 is still in beta and 3.12 only receives security fixes
+- Development stays on 3.14; the package also runs on 3.12 and 3.13 (D054)
 
 ## D006 Prices from yfinance, adjusted and unadjusted
 - Date: 2026-11-07
@@ -382,3 +383,9 @@
 - A strategy class defined in a notebook or with `python -c` belongs to a `__main__` that worker processes started by forkserver or spawn cannot import, so `run_grid` stopped with BrokenProcessPool unless the caller passed `processes=1` (D049)
 - Before handing out trials, `run_grid` pickles the class by reference and has each worker load it; when that fails, it runs the trials in the calling process and warns in one line that it does. The workers decide because the class also pickles in the calling process when they cannot find it, and a test of `__main__` would be wrong under fork and for a class a script defines under `if __name__ == "__main__"`
 - The trials are the same as with `processes=1`, and registered names skip the check, so sweeps and the registered studies run as before
+
+## D054 Python 3.12 and later
+- Date: 2026-12-18
+- The package required Python 3.14 (D005), so a team on 3.12 or 3.13 could not install it
+- `requires-python` is `>=3.12`. Code that only 3.13 or 3.14 runs is replaced: annotations that name their own class are quoted, two caught exception types are parenthesized, and `run_grid` calls `os.process_cpu_count()` and `ProcessPoolExecutor.terminate_workers()` where they exist and takes the same steps where they do not. Where 3.12 and 3.13 would fork its workers, as on Linux, `run_grid` starts them with forkserver, the default from 3.14, since fork can deadlock a process with threads such as the API server's
+- mypy checks against 3.12, so a call that 3.12 lacks fails the type check, and CI runs the lint and the tests on 3.12, 3.13 and 3.14

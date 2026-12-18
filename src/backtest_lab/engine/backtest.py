@@ -68,12 +68,14 @@ class Prices:
         return str(rate.name) if isinstance(rate, pd.Series) else float(rate)
 
     @classmethod
-    def from_raw(cls, open_: pd.DataFrame, close: pd.DataFrame, adj_close: pd.DataFrame) -> Prices:
+    def from_raw(
+        cls, open_: pd.DataFrame, close: pd.DataFrame, adj_close: pd.DataFrame
+    ) -> "Prices":
         """Apply the close's adjustment factor to the open of the same day."""
         return cls(open=open_ * (adj_close / close), close=adj_close)
 
     @classmethod
-    def from_returns(cls, returns: pd.DataFrame) -> Prices:
+    def from_returns(cls, returns: pd.DataFrame) -> "Prices":
         """A market known only by its close-to-close total returns (D044).
 
         The close is wealth compounded from 1 and each open is the same day's close,

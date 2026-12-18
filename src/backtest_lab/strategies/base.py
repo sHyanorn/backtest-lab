@@ -43,7 +43,7 @@ class MarketData:
         newest = published(self.macro[series_id], pd.DatetimeIndex(self.prices.close.index))
         return newest["value"].rename(series_id)
 
-    def with_cash_rate(self, rate: float | Literal["DGS3MO"]) -> MarketData:
+    def with_cash_rate(self, rate: float | Literal["DGS3MO"]) -> "MarketData":
         """These data with capital outside positions earning `rate` (D051, D052): a daily
         rate, or "DGS3MO" for the 3-month Treasury yield published by each close."""
         if not isinstance(rate, str):

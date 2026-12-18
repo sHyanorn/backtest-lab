@@ -5,7 +5,7 @@ description = "Backtesting platform that tests whether a strategy is overfit"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 dependencies = [
     "duckdb==2.0.0",
     "fastapi==0.162.2",
@@ -44,6 +44,8 @@ line-length = 100
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "NPY", "PD", "RUF"]
 
 [tool.mypy]
+# The lowest supported version, so a call that it lacks fails the check (D054)
+python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests", "notebooks/run.py"]

@@ -50,7 +50,7 @@ The tests against buy and hold were registered in [D043](docs/DECISIONS.md#d043-
 
 ## Install
 
-Needs Python 3.14 or later.
+Needs Python 3.12 or later.
 
 ```bash
 pip install "git+https://github.com/sHyanorn/backtest-lab@v0.2.0"

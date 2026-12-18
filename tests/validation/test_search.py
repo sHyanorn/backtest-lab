@@ -2,8 +2,9 @@ import json
 import multiprocessing
 import subprocess
 import sys
+import time
 import warnings
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +53,17 @@ two = run_grid(AboveAverage, grid, data, processes=2)
 pd.testing.assert_frame_equal(two.returns, one.returns, check_exact=True)
 assert two.starts == one.starts
 """
+
+
+@dataclass(frozen=True)
+class SlowCrossover(MovingAverageCrossover):
+    """A crossover whose weights take `seconds` to compute."""
+
+    seconds: int = 0
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        time.sleep(self.seconds)
+        return super().weights(data)
 
 
 def test_grid_enumerates_last_axis_fastest() -> None:
@@ -230,6 +242,15 @@ def test_cancel_stops_the_search_and_its_workers(processes: int) -> None:
             cancel=lambda: len(seen) >= 3,
         )
     assert len(seen) < len(grid)
+    assert multiprocessing.active_children() == []
+
+
+def test_cancel_terminates_trials_already_handed_out() -> None:
+    grid = Grid.of({"seconds": [0, 60]})
+    started = time.monotonic()
+    with pytest.raises(GridCancelled):
+        run_grid(SlowCrossover, grid, synthetic_market(n=100), processes=2, cancel=lambda: True)
+    assert time.monotonic() - started < 30
     assert multiprocessing.active_children() == []
 
 
