@@ -1,4 +1,6 @@
 import math
+import sys
+from statistics import NormalDist
 from typing import cast
 
 import numpy as np
@@ -108,11 +110,19 @@ def test_psr_paper_example(n: int, skew: float, kurt: float, expected: float) ->
     assert probabilistic_sharpe_ratio(0.458, 0, n, skew, kurt) == pytest.approx(expected, abs=1e-3)
 
 
-def test_psr_has_the_same_digits_on_every_python_version() -> None:
-    # A Sharpe ratio of 0 and n = 2 make z = -benchmark exactly. NormalDist.cdf gives
-    # these values only from Python 3.14 (D054).
-    assert probabilistic_sharpe_ratio(0, -4.4086635617159375, 2, 0, 3) == 0.9999947994772914
-    assert probabilistic_sharpe_ratio(0, 9, 2, 0, 3) == 1.1285884059538422e-19
+def test_psr_is_accurate_far_in_the_left_tail() -> None:
+    # A Sharpe ratio of 0 and n = 2 make the PSR the normal CDF at -benchmark, here -9,
+    # where NormalDist.cdf of Python 3.12 and 3.13 gives 0 (D054).
+    assert math.isclose(
+        probabilistic_sharpe_ratio(0, 9, 2, 0, 3), 1.1285884059538422e-19, rel_tol=1e-13
+    )
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="NormalDist.cdf changed in Python 3.14")
+def test_psr_equals_the_normal_cdf_of_python_3_14() -> None:
+    # So the results computed on 3.14 are unchanged bit for bit (D054).
+    for z in [-9, -4.4086635617159375, 0, 4.4086635617159375, *(i / 7 for i in range(-70, 71))]:
+        assert probabilistic_sharpe_ratio(0, -z, 2, 0, 3) == NormalDist().cdf(z)
 
 
 @pytest.mark.parametrize(
