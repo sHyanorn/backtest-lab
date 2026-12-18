@@ -21,7 +21,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from backtest_lab.engine.backtest import Costs, run
-from backtest_lab.strategies import STRATEGIES, MarketData
+from backtest_lab.strategies import MarketData, StrategyRef, strategy_class, strategy_name
 
 type Param = bool | int | float | str
 type Params = dict[str, Param]
@@ -128,7 +128,7 @@ class Grid:
 class Trials:
     """Daily net returns of every trial: a T x N frame from the first date all are live."""
 
-    strategy: str
+    strategy: StrategyRef
     grid: Grid
     costs: Costs
     returns: pd.DataFrame  # columns 0..N-1 in grid order
@@ -151,7 +151,7 @@ class Trials:
         frame.to_parquet(directory / RETURNS_FILE)
         meta = {
             "format_version": FORMAT_VERSION,
-            "strategy": self.strategy,
+            "strategy": strategy_name(self.strategy),
             "grid": self.grid.to_json(),
             "costs": {"fee_bps": self.costs.fee_bps, "slippage_bps": self.costs.slippage_bps},
             "start": _iso(self.returns.index[0]),
@@ -191,9 +191,9 @@ def _iso(ts: pd.Timestamp) -> str:
     return ts.strftime("%Y-%m-%d")
 
 
-def backtest(strategy: str, params: Params, data: MarketData, costs: Costs) -> TrialOutput:
+def backtest(strategy: StrategyRef, params: Params, data: MarketData, costs: Costs) -> TrialOutput:
     """Net returns over all price dates after the first, and the first live date."""
-    result = run(STRATEGIES[strategy](**params).weights(data), data.prices, costs)
+    result = run(strategy_class(strategy)(**params).weights(data), data.prices, costs)
     return result.returns.to_numpy(dtype=np.float64), result.start
 
 
@@ -223,13 +223,13 @@ class GridCancelled(Exception):
     """`cancel()` returned True before every trial had run."""
 
 
-def _worker_backtest(job: tuple[str, Params]) -> TrialOutput:
+def _worker_backtest(job: tuple[StrategyRef, Params]) -> TrialOutput:
     assert _worker_state is not None
     return backtest(*job, *_worker_state)
 
 
 def run_grid(
-    strategy: str,
+    strategy: StrategyRef,
     grid: Grid,
     data: MarketData,
     costs: Costs = Costs(),  # noqa: B008 (immutable)
@@ -240,17 +240,19 @@ def run_grid(
 ) -> Trials:
     """Backtest every grid point; results do not depend on `processes`.
 
+    `strategy` is a registered name or a strategy class; worker processes import the
+    class, so it must be defined at the top level of a module or script (D049).
+
     Each trial is a deterministic function of its parameters, and results are
     collected in grid order. `progress(done, total)` is called after each trial.
     `cancel()` is checked after each trial; when it returns True the worker processes
     are terminated and GridCancelled is raised. Workers are also terminated when
     collecting fails for any other reason, so none outlive the call.
     """
-    if strategy not in STRATEGIES:
-        raise ValueError(f"unknown strategy {strategy!r}")
+    cls = strategy_class(strategy)
     params = grid.params()
     for p in params:  # fail on an invalid combination before any work
-        STRATEGIES[strategy](**p)
+        cls(**p)
     workers = min(processes or os.process_cpu_count() or 1, len(params))
     jobs = [(strategy, p) for p in params]
 

@@ -142,7 +142,7 @@
 - A grid is rectangular: every combination of its axis values, enumerated with the last axis fastest, and the trial number is the position in that order. Numeric axes must be strictly increasing so that sensitivity neighbours are adjacent values; bool and string axes are categorical. A grid with any invalid combination is rejected before work starts
 - Trials run in a process pool. Each trial is a deterministic backtest of its parameters, and results are collected in grid order, so the output is identical for any number of processes. Market data and costs reach each worker once through the pool initializer, which works under the spawn start method used on Windows
 - Storage is one directory per search: `returns.parquet` (T x N net daily returns from the first date all trials are live, one column per trial) and `trials.json` (strategy, grid, costs, sample dates and each trial's parameters and first live date). The API keeps one directory per sweep; the dashboard reads the report instead of the matrix. The stored matrix, its `format_version` and `Trials.load` are there so that a report's statistics can be recomputed from its inputs outside this code; the API reads stored matrices back only to count earlier sweeps on the same data (D048)
-- Strategies are looked up by name in a registry, so stored trials and worker jobs carry a name, not a class
+- A search takes a registered strategy's name or a strategy class (D049); stored trials record the registry name or the class name
 
 ## D024 Holdout and walk-forward defaults
 - Date: 2026-11-08
@@ -351,3 +351,9 @@
 - A sweep's report counted only its own trials, so a user who reran grids on the same ticker and dates got a deflated Sharpe ratio and a PBO computed as if each sweep were the first, although METHODS.md Section 5 counts every trial run on the data
 - A report now also counts the stored trials of each earlier finished sweep that traded one of its tickers, taken oldest first, when they share at least `Settings.min_days` dates with the sweep's own trials and those already counted; deleted results are not counted. A shorter overlap is not counted because it would leave the checks fewer days than a report needs. Trials are counted by configuration (strategy, parameters with their defaults, and costs), so a configuration run again on other dates, with another benchmark or inside a larger grid counts once; other costs give other returns, so they make another configuration
 - The counted trials enter N, the variance of the Sharpe ratios, both estimates of the independent trials and PBO on the dates they all share; the selected trial keeps its own sample, and the DSR and PBO summaries name each counted sweep with its trials and those dates. Since N has no cap, CSCV evaluates its 12,870 combinations 64 at a time, which takes about 0.13 MB per trial at T = 8,000 (D017), and reports keep `schema_version` 1.1 because METHODS.md already defined their fields over every trial run on the data
+
+## D049 Strategies outside the registry
+- Date: 2026-12-18
+- Searches and walk-forward analysis looked strategies up by name in the registry, so a user could test only the five built-in strategies
+- `run_grid` now also takes a strategy class written like the registered ones: a frozen dataclass whose fields are the parameters, with `warmup` and `weights`. Walk-forward analysis builds the class from the trials, and `trials.json` and the report record its class name. Registered names work as before
+- Worker processes import the class from its module, so it must be defined at the top level of a module or script; `processes=1` runs the trials in the calling process, as a notebook needs

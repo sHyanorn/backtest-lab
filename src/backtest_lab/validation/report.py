@@ -12,7 +12,7 @@ import pandas as pd
 
 from backtest_lab.engine.backtest import Costs, run
 from backtest_lab.engine.metrics import ANNUALIZATION, drawdown_curve, sharpe, summarize
-from backtest_lab.strategies import MarketData
+from backtest_lab.strategies import MarketData, strategy_name
 from backtest_lab.validation import report_schema as rs
 from backtest_lab.validation.pbo import cscv, n_combinations
 from backtest_lab.validation.purged_kfold import purged_cv
@@ -287,7 +287,7 @@ def build_report(
     return rs.Report(
         schema_version=rs.SCHEMA_VERSION,
         strategy=rs.StrategyInfo(
-            name=trials.strategy,
+            name=strategy_name(trials.strategy),
             fixed=dict(trials.grid.fixed),
             grid={k: list(v) for k, v in trials.grid.axes},
             n_trials=n_trials,

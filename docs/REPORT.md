@@ -20,7 +20,7 @@ The credibility report is one JSON document per parameter search. It runs every 
 | Field | Content |
 |---|---|
 | `schema_version` | `"1.1"`. The registered demo reports are `"1.0"` (D032): one estimate of the independent trials, no `not_assessable` verdict (D041) |
-| `strategy` | Registry name, fixed parameters, grid axes and their values, number of trials |
+| `strategy` | Registry name or class name, fixed parameters, grid axes and their values, number of trials |
 | `sample` | First and last date of the aligned trial returns, number of days, years ($T / 252$) |
 | `costs` | Fees and slippage in basis points per side (D014) |
 | `selected` | Trial with the highest Sharpe over the whole sample, its parameters and its Section 1 metrics |

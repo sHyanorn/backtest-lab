@@ -2,7 +2,7 @@ import json
 import math
 import re
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -200,6 +200,41 @@ def test_report_contents() -> None:
     assert by_corr is not None and by_eig is not None
     assert min(by_corr, by_eig) < 10 <= max(by_corr, by_eig)
     assert (report.checks.pbo.verdict, dsr.verdict) == ("not_assessable", "not_assessable")
+
+
+@dataclass(frozen=True)
+class MovingAverage:
+    """The registered moving-average crossover, written outside the registry."""
+
+    ticker: str = "SPY"
+    fast: int = 50
+    slow: int = 200
+    allow_short: bool = False
+
+    @property
+    def warmup(self) -> int:
+        return self.slow - 1
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        fast = close.rolling(self.fast).mean()
+        slow = close.rolling(self.slow).mean()
+        w = pd.Series(np.where(fast > slow, 1.0, -1.0 if self.allow_short else 0.0), close.index)
+        return w.where(slow.notna()).to_frame(self.ticker)
+
+
+def test_a_strategy_outside_the_registry_gives_the_registered_report() -> None:
+    trials, data, registered = _ma_case()
+    # Two processes, so the workers receive the class itself.
+    own = run_grid(MovingAverage, trials.grid, data, processes=2)
+    pd.testing.assert_frame_equal(own.returns, trials.returns, check_exact=True)
+    got = build_report(own, data, "SPY", SETTINGS).model_dump(mode="json")
+    want = registered.model_dump(mode="json")
+    assert (got["strategy"].pop("name"), want["strategy"].pop("name")) == (
+        "MovingAverage",
+        "ma_crossover",
+    )
+    assert got == want
 
 
 def test_statistics_receive_the_documented_inputs() -> None:

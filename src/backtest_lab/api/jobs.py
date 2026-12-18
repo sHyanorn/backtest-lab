@@ -19,7 +19,7 @@ import pandas as pd
 
 from backtest_lab.api.params import specs, symbols
 from backtest_lab.engine.backtest import Costs
-from backtest_lab.strategies import MarketData
+from backtest_lab.strategies import MarketData, strategy_name
 from backtest_lab.validation.report import Settings, build_report
 from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Param, Trials, run_grid
 
@@ -198,9 +198,10 @@ type Configuration = tuple[str, tuple[tuple[str, Param], ...], Costs]
 
 def _configurations(trials: Trials) -> list[Configuration]:
     """Each trial's strategy, parameters with defaults filled, and costs."""
-    spec = specs(trials.strategy)
+    name = strategy_name(trials.strategy)
+    spec = specs(name)
     return [
-        (trials.strategy, tuple((s.name, p.get(s.name, s.default)) for s in spec), trials.costs)
+        (name, tuple((s.name, p.get(s.name, s.default)) for s in spec), trials.costs)
         for p in trials.params
     ]
 

@@ -9,7 +9,7 @@ import pandas as pd
 
 from backtest_lab.engine.backtest import run
 from backtest_lab.engine.metrics import ANNUALIZATION, sharpe
-from backtest_lab.strategies import STRATEGIES, MarketData
+from backtest_lab.strategies import MarketData, strategy_class
 from backtest_lab.validation.search import Trials
 from backtest_lab.validation.selection import best_trial
 
@@ -117,7 +117,8 @@ def walk_forward(
         raise ValueError("trial dates must be price dates after the first")
 
     picks = [best_trial(x[s:e]) for s, e, _ in bounds]
-    weights = {i: STRATEGIES[trials.strategy](**trials.params[i]).weights(data) for i in set(picks)}
+    cls = strategy_class(trials.strategy)
+    weights = {i: cls(**trials.params[i]).weights(data) for i in set(picks)}
     columns = list(dict.fromkeys(c for w in weights.values() for c in w.columns))
     targets = pd.DataFrame(np.nan, index=price_dates, columns=columns)
     for (_, e, end), i in zip(bounds, picks, strict=True):

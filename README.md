@@ -65,6 +65,45 @@ With the API running, the dashboard adds a Custom sweep view that runs a paramet
 uv run python -m backtest_lab.validation.demo --out /tmp/rerun
 ```
 
+A search also takes a strategy of your own, written like those in `src/backtest_lab/strategies/`: a frozen dataclass whose fields are the parameters, with a `warmup` and the target `weights` decided at each close ([D049](docs/DECISIONS.md#d049-strategies-outside-the-registry)). With prices in `data/`, save this as `above_average.py` and run `uv run python above_average.py`:
+
+```python
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+
+from backtest_lab.data.store import connect, load_prices
+from backtest_lab.strategies import MarketData
+from backtest_lab.validation.report import build_report
+from backtest_lab.validation.search import Grid, run_grid
+
+
+@dataclass(frozen=True)
+class AboveAverage:
+    """Long while the close is above its moving average, flat otherwise."""
+
+    ticker: str = "SPY"
+    days: int = 200
+
+    @property
+    def warmup(self) -> int:
+        return self.days - 1
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        average = close.rolling(self.days).mean()
+        return (close > average).astype(float).where(average.notna()).to_frame(self.ticker)
+
+
+if __name__ == "__main__":  # the search's worker processes import this file
+    data = MarketData(load_prices(connect(Path("data/raw")), ["SPY"]))
+    trials = run_grid(AboveAverage, Grid.of({"days": [50, 100, 150, 200]}), data)
+    print(build_report(trials, data, "SPY").overall.summary)
+```
+
+In a notebook, pass `processes=1` to `run_grid`, since worker processes import the class from a file.
+
 Tests and checks:
 
 ```bash

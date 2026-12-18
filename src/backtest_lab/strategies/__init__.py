@@ -21,6 +21,24 @@ STRATEGIES: Mapping[str, Callable[..., Strategy]] = MappingProxyType(
     }
 )
 
+# A registered strategy's name, or a strategy class written like the registered ones (D049).
+type StrategyRef = str | Callable[..., Strategy]
+
+
+def strategy_class(strategy: StrategyRef) -> Callable[..., Strategy]:
+    """The registered class of a name, or the class given."""
+    if not isinstance(strategy, str):
+        return strategy
+    if strategy not in STRATEGIES:
+        raise ValueError(f"unknown strategy {strategy!r}")
+    return STRATEGIES[strategy]
+
+
+def strategy_name(strategy: StrategyRef) -> str:
+    """The registry name, or the class name, that stored trials and reports record."""
+    return strategy if isinstance(strategy, str) else strategy.__name__
+
+
 __all__ = [
     "STRATEGIES",
     "MarketData",
@@ -29,5 +47,8 @@ __all__ = [
     "RandomSignal",
     "RateRotation",
     "Strategy",
+    "StrategyRef",
     "TimeSeriesMomentum",
+    "strategy_class",
+    "strategy_name",
 ]
