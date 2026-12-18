@@ -73,9 +73,9 @@
 
 ## D015 Cash, shorting and leverage
 - Date: 2026-11-08
-- Uninvested capital and short proceeds earn zero, consistent with `r_f = 0` in METHODS.md. Shorts pay no borrow fee. Gross exposure is capped at 1 by default
+- Uninvested capital and short proceeds earn zero by default, consistent with `r_f = 0` in METHODS.md; a daily cash rate can be set (D051). Shorts pay no borrow fee. Gross exposure is capped at 1 by default
 - A day that loses 100% or more ends the backtest: its return is -1 and later returns are 0
-- Limitation: ignoring interest on cash understates the returns of strategies that are often flat when rates are high
+- Limitation: the default of no interest on cash understates the returns of strategies that are often flat when rates are high
 
 ## D016 API scope and data
 - Date: 2026-11-08
@@ -363,3 +363,10 @@
 - Prices came only from yfinance, so a user could not test a strategy on prices of their own
 - `data.update --csv FILE` stores each file's bars under the ticker its file name gives (`XYZ.csv` is XYZ) in place of fetching, and runs the price checks of D011 on the imported files together, so their stale and gap checks compare them with each other. A file has a header row naming the columns date, open, high, low, close and optionally volume, in any order, then one row per trading day, oldest first, with the date as YYYY-MM-DD and a number in every other field. Prices are used as given, so they should already be adjusted for splits and dividends; the adjusted close is the close
 - A file that breaks the format is refused with a message that names the file, the row and what was expected, and no file of the import is stored
+
+## D051 Interest on cash
+- Date: 2026-12-18
+- The engine credited capital outside positions with nothing (D015), although the relative study already had a variant in which it earns the risk-free rate (D046)
+- `Prices.cash_rate` is a daily rate, 0 by default. The capital outside positions at a close, 1 minus the gross exposure of the drifted weights, earns it in the next day's overnight leg (D013), so a day that enters a position at its open earns the rate and a day that closes one does not, as in D046
+- A short holds its capital as margin, so neither that capital nor the short's proceeds earn the rate, and shorts still pay no borrow fee; above a gross exposure of 1 the shortfall pays the rate
+- With the default of 0 every return is unchanged bit for bit, so the registered results stay as committed (D032)

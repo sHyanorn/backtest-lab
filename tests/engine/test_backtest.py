@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -26,14 +28,18 @@ WEIGHTS = pd.DataFrame(
 
 
 def simulate(weights: pd.DataFrame, prices: Prices, cost_rate: float = 0.0) -> np.ndarray:
-    """Reference: track shares and cash, trade at each open to the previous close's target."""
+    """Reference: track shares and cash, trade at each open to the previous close's target.
+
+    The capital that no position held at the previous close earns the cash rate overnight.
+    """
     o, c = prices.open.to_numpy(), prices.close.to_numpy()
     w = weights.fillna(0.0).to_numpy()
     shares = np.zeros(o.shape[1])
     cash, value = 1.0, 1.0
     out = []
     for t in range(1, len(o)):
-        at_open = cash + shares @ np.nan_to_num(o[t])
+        idle = value - np.abs(shares * np.nan_to_num(c[t - 1])).sum()
+        at_open = cash + shares @ np.nan_to_num(o[t]) + prices.cash_rate * idle
         target = w[t - 1] * at_open
         traded = np.abs(target - shares * np.nan_to_num(o[t])).sum()
         at_open -= cost_rate * traded
@@ -79,6 +85,22 @@ def test_cash_earns_zero() -> None:
     assert run(half, PRICES, ZERO).returns.loc[DATES[1]] == pytest.approx(0.5 * (104 / 102 - 1))
 
 
+def test_flat_capital_compounds_at_the_cash_rate() -> None:
+    n, rate = 250, 0.0002
+    dates = pd.bdate_range("2024-01-02", periods=n + 1).as_unit("us")
+    constant = pd.DataFrame(100.0, index=dates, columns=["A"])
+    prices = Prices(open=constant, close=constant, cash_rate=rate)
+    flat = pd.DataFrame(0.0, index=dates, columns=["A"])
+    returns = run(flat, prices).returns
+    assert len(returns) == n
+    assert np.prod(1 + returns) - 1 == pytest.approx((1 + rate) ** n - 1, rel=1e-10)
+    # A short holds its capital, so after the day it is entered neither that capital nor
+    # the short's proceeds earn the rate.
+    short = run(flat.assign(A=-1.0), prices, ZERO).returns
+    assert short.iloc[0] == pytest.approx(rate)
+    assert (short.iloc[1:] == 0.0).all()
+
+
 def test_matches_share_simulation_with_shorts_and_listing() -> None:
     rng = np.random.default_rng(0)
     n, k = 300, 4
@@ -98,6 +120,11 @@ def test_matches_share_simulation_with_shorts_and_listing() -> None:
     )
     assert run(weights, prices).returns.to_numpy() == pytest.approx(
         simulate(weights, prices, Costs().rate), rel=1e-9, abs=1e-12
+    )
+    # Positions of gross exposure 0.6, so cash beside longs and shorts earns a rate.
+    earning = replace(prices, cash_rate=0.0003)
+    assert run(0.6 * weights, earning).returns.to_numpy() == pytest.approx(
+        simulate(0.6 * weights, earning, Costs().rate), rel=1e-9, abs=1e-12
     )
 
 

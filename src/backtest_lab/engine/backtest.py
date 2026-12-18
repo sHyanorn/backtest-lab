@@ -30,10 +30,14 @@ class Costs:
 
 @dataclass(frozen=True)
 class Prices:
-    """Total-return adjusted open and close panels: dates x tickers."""
+    """Total-return adjusted open and close panels: dates x tickers.
+
+    `cash_rate` is the daily return of capital outside positions (D051).
+    """
 
     open: pd.DataFrame
     close: pd.DataFrame
+    cash_rate: float = 0.0
 
     def __post_init__(self) -> None:
         if not (
@@ -69,7 +73,8 @@ class Prices:
 class Result:
     """Daily series from the second price date on.
 
-    Returns before `start` are warm-up zeros: slice from `start` before computing metrics.
+    Returns before `start` are those of a flat warm-up: slice from `start` before
+    computing metrics.
     """
 
     returns: pd.Series  # net daily returns
@@ -101,7 +106,9 @@ def run(
     positions held from the previous open earn the gap from the previous close
     to today's open, costs are paid on the notional traded to reach the previous
     close's target, and the new positions earn the move to today's close.
-    Uninvested capital earns zero. A row with any NaN (warm-up) is flat, and
+    The overnight leg also pays `prices.cash_rate` on the capital outside positions
+    at the previous close, 1 minus their gross exposure, so neither a short's capital
+    nor its proceeds earn it (D051). A row with any NaN (warm-up) is flat, and
     tickers without a column have zero weight.
     """
     _check_weights(weights, prices)
@@ -137,7 +144,8 @@ def run(
         # Weights at the previous close, after drifting with the previous day's intraday move.
         drifted = np.zeros((n, k))
         drifted[1:] = prev[1:] * (1 + r_id[:-1]) / f_id[:-1, None]
-        f_on = 1 + (drifted * r_on).sum(axis=1)
+        idle = 1 - np.abs(drifted).sum(axis=1)
+        f_on = 1 + (drifted * r_on).sum(axis=1) + idle * prices.cash_rate
         at_open = drifted * (1 + r_on) / f_on[:, None]
     turnover = np.where(f_on > 0, np.abs(held - at_open).sum(axis=1), 0.0)
     cost = costs.rate * turnover
