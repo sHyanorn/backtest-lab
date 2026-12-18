@@ -48,6 +48,16 @@ A parameter search runs every setting of a strategy's grid through a vectorized 
 
 The tests against buy and hold were registered in [D043](docs/DECISIONS.md#d043-registered-tests-against-buy-and-hold-on-samples-the-grids-never-saw) before any strategy was run on these samples. They compare every setting of both grids with buy and hold of the same instrument on data the grids never saw: the value-weighted US stock market from 1926 to 1993, at 84 bps per side, and QQQ, IWM, EFA, EEM, TLT, IEF, SHY and GLD from their first bar to October 2026, at 6 bps per side. A family is one sample, one grid and one criterion. A finding needs a Holm-adjusted SPA consistent p-value of at most 0.05 ([METHODS.md](docs/METHODS.md#8-data-snooping-tests-against-a-benchmark-reality-check-spa-and-stepm)); [DEMO.md](docs/DEMO.md#tests-against-buy-and-hold) gives the samples, costs and tests in full.
 
+## Install
+
+Needs Python 3.14 or later.
+
+```bash
+pip install "git+https://github.com/sHyanorn/backtest-lab@v0.1.0"
+```
+
+The package holds the data pipeline, the engine and the search with its checks, and the API; the dashboard and the registered results are in the repository. The commands below, run from a clone, are for development and the dashboard.
+
 ## Run it
 
 Needs [uv](https://docs.astral.sh/uv/) and Node 22.12 or later. The API and the dev server each keep a terminal busy.
