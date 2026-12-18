@@ -102,6 +102,15 @@ def effective_trials(correlation: float, n_trials: int) -> float:
     return rho + (1 - rho) * n_trials
 
 
+def _normal_cdf(z: float) -> float:
+    """The standard normal CDF as `NormalDist().cdf` computes it from Python 3.14 (D054).
+
+    The 0.5 (1 + erf) of Python 3.12 and 3.13 differs in the last digits and is 0 below
+    a z of about -8.4.
+    """
+    return 0.5 * math.erfc(-z / math.sqrt(2))
+
+
 def _sharpe_dispersion(sharpe: float, skewness: float, kurtosis: float) -> float:
     return math.sqrt(1 - skewness * sharpe + (kurtosis - 1) / 4 * sharpe**2)
 
@@ -114,7 +123,7 @@ def probabilistic_sharpe_ratio(
     if not all(map(math.isfinite, (sharpe, benchmark, skewness, kurtosis))):
         return math.nan
     z = (sharpe - benchmark) * math.sqrt(n - 1) / _sharpe_dispersion(sharpe, skewness, kurtosis)
-    return _NORMAL.cdf(z)
+    return _normal_cdf(z)
 
 
 def deflated_sharpe_ratio(

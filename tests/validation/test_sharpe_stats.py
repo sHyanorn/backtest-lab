@@ -108,6 +108,13 @@ def test_psr_paper_example(n: int, skew: float, kurt: float, expected: float) ->
     assert probabilistic_sharpe_ratio(0.458, 0, n, skew, kurt) == pytest.approx(expected, abs=1e-3)
 
 
+def test_psr_has_the_same_digits_on_every_python_version() -> None:
+    # A Sharpe ratio of 0 and n = 2 make z = -benchmark exactly. NormalDist.cdf gives
+    # these values only from Python 3.14 (D054).
+    assert probabilistic_sharpe_ratio(0, -4.4086635617159375, 2, 0, 3) == 0.9999947994772914
+    assert probabilistic_sharpe_ratio(0, 9, 2, 0, 3) == 1.1285884059538422e-19
+
+
 @pytest.mark.parametrize(
     ("periods", "skew", "kurt", "years"),
     [(252, 0.0, 3.0, 2.73), (52, 0.0, 3.0, 2.83), (12, 0.0, 3.0, 3.24), (12, -0.72, 5.78, 4.99)],

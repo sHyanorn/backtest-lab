@@ -6,7 +6,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ### Changed
 
-- Needs Python 3.12 or later, where 0.2.0 needed 3.14; CI runs the lint and the tests on 3.12, 3.13 and 3.14 (D054)
+- Needs Python 3.12 or later, where 0.2.0 needed 3.14, and PSR and DSR give the same digits on every supported version; CI runs the lint, the tests and the notebook check on 3.12, 3.13 and 3.14 (D054)
 
 ## [0.2.0] - 2026-12-18
 
