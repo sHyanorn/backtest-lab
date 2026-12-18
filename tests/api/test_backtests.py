@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backtest_lab.api.main import create_app
-from backtest_lab.data.store import connect, load_prices
+from backtest_lab.data.store import connect, load_prices, macro_series
 from backtest_lab.engine.backtest import run
 from backtest_lab.engine.metrics import sharpe
 from backtest_lab.strategies import MarketData, MovingAverageCrossover
@@ -55,6 +55,21 @@ def test_backtest_matches_the_engine(client: TestClient, data_dir: Path) -> None
     assert body["costs"] == {"fee_bps": 1.0, "slippage_bps": 5.0}
     assert body["params"] == params | {"allow_short": False}  # defaults are stated
     assert len(body["series"]["dates"]) == len(body["series"]["equity"])
+
+
+def test_backtest_earns_the_cash_rate(client: TestClient, data_dir: Path) -> None:
+    params = {"ticker": "SPY", "fast": 10, "slow": 50}
+    body = {"strategy": "ma_crossover", "params": params, "cash_rate": "DGS3MO"}
+    r = client.post("/api/backtests", json=body)
+    assert r.status_code == 200, r.text
+    con = connect(data_dir / "raw")
+    data = MarketData(load_prices(con, ["SPY"]), {"DGS3MO": macro_series(con, "DGS3MO")})
+    data = data.with_cash_rate("DGS3MO")
+    result = run(MovingAverageCrossover(**params).weights(data), data.prices)  # type: ignore[arg-type]
+    assert result.start is not None
+    assert r.json()["cash_rate"] == "DGS3MO"
+    sharpe_ratio = sharpe(result.returns.loc[result.start :].to_numpy(dtype=np.float64))
+    assert r.json()["metrics"]["sharpe"] == pytest.approx(sharpe_ratio, abs=1e-12)
 
 
 def test_backtest_date_range_and_costs(client: TestClient) -> None:

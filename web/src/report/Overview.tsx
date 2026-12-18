@@ -1,4 +1,5 @@
 import {
+  cashText,
   costText,
   count,
   date,
@@ -35,6 +36,7 @@ export function Overview({
           <span className={zeroCost ? 'cost zero' : 'cost'}>
             {zeroCost ? 'Zero-cost reference' : `Net of ${costText(costs)}`}
           </span>
+          <span>{cashText(report.cash_rate)}</span>
         </p>
       </header>
       <div className="verdicts">

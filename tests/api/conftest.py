@@ -16,19 +16,20 @@ N_DAYS = 1800  # more than the 1,512 aligned days a report needs plus warm-up
 
 
 def write_cache(root: Path, n: int = N_DAYS) -> None:
-    """Synthetic SPY and IEF prices and two daily rates in the cache layout."""
+    """Synthetic SPY and IEF prices and two daily rates in the cache layout; the rates
+    start a week before the prices, so a rate is published by every price date."""
     for seed, ticker in enumerate(["SPY", "IEF"]):
         df = price_frame(n=n, start="2010-01-04", seed=seed).reset_index()
         df.insert(0, "ticker", ticker)
         write_parquet_atomic(df, root / "raw" / "prices" / f"{ticker}.parquet")
-    dates = pd.bdate_range("2010-01-04", periods=n).as_unit("us")
+    dates = pd.bdate_range("2009-12-28", periods=n + 5).as_unit("us")
     rng = np.random.default_rng(7)
     for series_id, level in [("DGS10", 3.0), ("DGS3MO", 2.0)]:
         frame = pd.DataFrame(
             {
                 "series": series_id,
                 "date": dates,
-                "value": level + np.cumsum(rng.normal(0, 0.02, n)),
+                "value": level + np.cumsum(rng.normal(0, 0.02, n + 5)),
                 "available_date": available_dates(dates, Frequency.DAILY),
             }
         )

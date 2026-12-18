@@ -10,7 +10,9 @@ import pandas as pd
 from pandas.tseries.holiday import USFederalHolidayCalendar
 
 from backtest_lab.data.fetch import with_retries
+from backtest_lab.data.quality import MACRO_MAX_AGE
 from backtest_lab.data.store import macro_file, write_parquet_atomic
+from backtest_lab.engine.metrics import ANNUALIZATION
 
 FREDGRAPH_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
 
@@ -54,6 +56,46 @@ def available_dates(dates: pd.DatetimeIndex, freq: Frequency) -> pd.DatetimeInde
         )
         return pd.DatetimeIndex(days).as_unit("us")
     return dates + pd.offsets.MonthEnd(2)
+
+
+def published(obs: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
+    """The newest observation whose available_date is on or before each of `dates`: its
+    date and value, NaN before the first (D010)."""
+    obs = obs.sort_values(["available_date", "date"])
+    # A release of an older period after a newer one does not replace the newer value.
+    obs = obs[obs["date"] >= obs["date"].cummax()]
+    merged = pd.merge_asof(
+        pd.DataFrame({"t": dates}),
+        obs[["available_date", "date", "value"]].astype({"available_date": dates.dtype}),
+        left_on="t",
+        right_on="available_date",
+        direction="backward",
+    )
+    return pd.DataFrame(
+        {"date": merged["date"].to_numpy(), "value": merged["value"].to_numpy()}, index=dates
+    )
+
+
+def cash_rate(series_id: str, obs: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.Series:
+    """The daily rate cash earns on the night after each close in `dates`, from a daily
+    series of yields in percent a year such as DGS3MO (D052).
+
+    Each night earns the newest yield published by its close, divided by 100 and by the
+    252 trading days of a year. Over holidays and missing values the newest yield carries
+    forward, for at most the days after which D011 calls a daily series stale; a date with
+    no yield observed in those days before it, such as one before the series starts, is
+    refused.
+    """
+    newest = published(obs, dates)
+    age = (dates - pd.DatetimeIndex(newest["date"])).days
+    limit = MACRO_MAX_AGE[Frequency.DAILY]
+    uncovered = ~(age <= limit)
+    if uncovered.any():
+        raise ValueError(
+            f"no {series_id} value from the {limit} days before {dates[uncovered][0]:%Y-%m-%d}; "
+            "the cash rate needs one for every price date"
+        )
+    return (newest["value"] / 100 / ANNUALIZATION).rename(series_id)
 
 
 def parse(text: str, series_id: str, freq: Frequency) -> pd.DataFrame:

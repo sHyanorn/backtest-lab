@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type SchemaVersion = '1.0' | '1.1'
+export type SchemaVersion = '1.0' | '1.1' | '1.2'
 export type Name = string
 export type Param = boolean | number | string
 export type NTrials = number
@@ -15,6 +15,7 @@ export type NDays = number
 export type Years = number
 export type FeeBps = number
 export type SlippageBps = number
+export type CashRate = number | string
 export type Trial = number
 export type Cagr = number | null
 export type AnnualVolatility = number | null
@@ -131,6 +132,7 @@ export interface Report {
   strategy: StrategyInfo
   sample: Sample
   costs: CostInfo
+  cash_rate?: CashRate
   selected: Selected
   benchmark: Benchmark
   overall: Overall

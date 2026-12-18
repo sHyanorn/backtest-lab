@@ -6,6 +6,9 @@ import numpy as np
 import pandas as pd
 
 LEVERAGE_TOL = 1e-9
+# A daily cash rate larger than this in size is a yearly or percent figure; the highest
+# 3-month Treasury yield, 17% a year in 1981, is about 0.0007 a day.
+MAX_CASH_RATE = 0.001
 # Trading days between the first and the last close of a daily return's price span:
 # the return of row t runs from close t-1 to close t. The target from close t-2, which
 # earns its overnight leg, counts as a feature of the row (D036).
@@ -32,12 +35,14 @@ class Costs:
 class Prices:
     """Total-return adjusted open and close panels: dates x tickers.
 
-    `cash_rate` is the daily return of capital outside positions (D051).
+    `cash_rate` is the return of capital outside positions on the night after each close
+    (D051): one daily rate, or a series of one rate per date, set at that date's close and
+    named after its source, which trials and reports record (D052).
     """
 
     open: pd.DataFrame
     close: pd.DataFrame
-    cash_rate: float = 0.0
+    cash_rate: float | pd.Series = 0.0
 
     def __post_init__(self) -> None:
         if not (
@@ -47,6 +52,20 @@ class Prices:
             raise ValueError("open and close must share index and columns")
         if not self.close.index.is_monotonic_increasing or self.close.index.has_duplicates:
             raise ValueError("dates must be strictly increasing")
+        if isinstance(self.cash_rate, pd.Series):
+            if not self.cash_rate.index.equals(self.close.index):
+                raise ValueError("a cash rate series needs one rate per price date")
+            if not isinstance(self.cash_rate.name, str):
+                raise ValueError("a cash rate series needs a name, which trials record")
+        if not (np.abs(np.asarray(self.cash_rate, dtype=np.float64)) <= MAX_CASH_RATE).all():
+            raise ValueError(f"a cash rate is a daily rate of at most {MAX_CASH_RATE} in size")
+
+    @property
+    def recorded_cash_rate(self) -> float | str:
+        """The cash rate as trials and reports record it: the daily rate, or the series'
+        name."""
+        rate = self.cash_rate
+        return str(rate.name) if isinstance(rate, pd.Series) else float(rate)
 
     @classmethod
     def from_raw(cls, open_: pd.DataFrame, close: pd.DataFrame, adj_close: pd.DataFrame) -> Prices:
@@ -106,8 +125,8 @@ def run(
     positions held from the previous open earn the gap from the previous close
     to today's open, costs are paid on the notional traded to reach the previous
     close's target, and the new positions earn the move to today's close.
-    The overnight leg also pays `prices.cash_rate` on the capital outside positions
-    at the previous close, 1 minus their gross exposure, so neither a short's capital
+    The overnight leg also pays the previous close's cash rate on the capital outside
+    positions at that close, 1 minus their gross exposure, so neither a short's capital
     nor its proceeds earn it (D051). A row with any NaN (warm-up) is flat, and
     tickers without a column have zero weight.
     """
@@ -125,6 +144,9 @@ def run(
     o = prices.open.to_numpy(dtype=np.float64)[:, active]
     c = prices.close.to_numpy(dtype=np.float64)[:, active]
     n, k = c.shape
+    # night[t]: the rate set at close t-1 for the night before day t's open
+    night = np.zeros(n)
+    night[1:] = np.broadcast_to(np.asarray(prices.cash_rate, dtype=np.float64), n)[:-1]
     # held[t]: weights traded at the open of day t (the target from close t-1)
     held = np.zeros((n, k))
     held[1:] = w[:-1]
@@ -145,7 +167,7 @@ def run(
         drifted = np.zeros((n, k))
         drifted[1:] = prev[1:] * (1 + r_id[:-1]) / f_id[:-1, None]
         idle = 1 - np.abs(drifted).sum(axis=1)
-        f_on = 1 + (drifted * r_on).sum(axis=1) + idle * prices.cash_rate
+        f_on = 1 + (drifted * r_on).sum(axis=1) + idle * night
         at_open = drifted * (1 + r_on) / f_on[:, None]
     turnover = np.where(f_on > 0, np.abs(held - at_open).sum(axis=1), 0.0)
     cost = costs.rate * turnover

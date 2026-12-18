@@ -133,6 +133,7 @@ class Trials:
     costs: Costs
     returns: pd.DataFrame  # columns 0..N-1 in grid order
     starts: tuple[pd.Timestamp, ...]  # each trial's own Result.start
+    cash_rate: float | str = 0.0  # the daily rate, or the series id (D052)
 
     def __post_init__(self) -> None:
         n = len(self.grid)
@@ -154,6 +155,7 @@ class Trials:
             "strategy": strategy_name(self.strategy),
             "grid": self.grid.to_json(),
             "costs": {"fee_bps": self.costs.fee_bps, "slippage_bps": self.costs.slippage_bps},
+            "cash_rate": self.cash_rate,
             "start": _iso(self.returns.index[0]),
             "end": _iso(self.returns.index[-1]),
             "n_days": len(self.returns),
@@ -184,6 +186,7 @@ class Trials:
             costs=Costs(**meta["costs"]),
             returns=returns,
             starts=tuple(pd.Timestamp(t["start"]) for t in meta["trials"]),
+            cash_rate=meta.get("cash_rate", 0.0),  # absent from files before D052
         )
 
 
@@ -291,4 +294,11 @@ def run_grid(
     keep = dates >= max(live)
     matrix = np.column_stack([r for r, _ in outputs])[keep]
     returns = pd.DataFrame(matrix, index=dates[keep], columns=pd.RangeIndex(len(params)))
-    return Trials(strategy=strategy, grid=grid, costs=costs, returns=returns, starts=tuple(live))
+    return Trials(
+        strategy=strategy,
+        grid=grid,
+        costs=costs,
+        returns=returns,
+        starts=tuple(live),
+        cash_rate=data.prices.recorded_cash_rate,
+    )

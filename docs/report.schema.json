@@ -1478,7 +1478,8 @@
     "schema_version": {
       "enum": [
         "1.0",
-        "1.1"
+        "1.1",
+        "1.2"
       ],
       "title": "Schema Version",
       "type": "string"
@@ -1491,6 +1492,18 @@
     },
     "costs": {
       "$ref": "#/$defs/CostInfo"
+    },
+    "cash_rate": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "default": 0.0,
+      "title": "Cash Rate"
     },
     "selected": {
       "$ref": "#/$defs/Selected"

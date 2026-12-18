@@ -151,6 +151,49 @@ def test_macro_as_of_keeps_the_newest_period() -> None:
     assert s.loc["2022-11-21"] == 3.0
 
 
+def _treasury(yields: np.ndarray) -> MarketData:
+    """`_market` with DGS3MO observed from a week before the first price date."""
+    dates = pd.bdate_range(end=DATES[-1], periods=len(yields)).as_unit("us")
+    obs = pd.DataFrame(
+        {
+            "series": "DGS3MO",
+            "date": dates,
+            "value": yields,
+            "available_date": available_dates(dates, Frequency.DAILY),
+        }
+    )
+    return MarketData(prices=_market().prices, macro={"DGS3MO": obs})
+
+
+def test_flat_capital_compounds_the_rate_published_by_each_close() -> None:
+    data = _treasury(np.random.default_rng(1).uniform(0, 6, N + 5))
+    returns = run(
+        pd.DataFrame(0.0, index=DATES, columns=["SPY"]), data.with_cash_rate("DGS3MO").prices
+    ).returns
+    obs = data.macro["DGS3MO"]
+    # The newest yield published by each close, in percent a year, pays the next night.
+    rates = [obs.loc[obs["available_date"] <= d, "value"].iloc[-1] / 100 / 252 for d in DATES]
+    np.testing.assert_allclose(returns, rates[:-1], rtol=0, atol=1e-15)
+    assert np.prod(1 + returns) - 1 == pytest.approx(
+        np.prod(1 + np.array(rates[:-1])) - 1, rel=1e-12
+    )
+
+
+def test_a_rate_published_on_day_t_changes_no_return_up_to_t() -> None:
+    data = _treasury(np.random.default_rng(2).uniform(0, 6, N + 5))
+    t = DATES[150]
+    obs = data.macro["DGS3MO"].copy()
+    on_t = obs["available_date"] == t
+    assert on_t.sum() == 1
+    obs.loc[on_t, "value"] += 1.0
+    changed = MarketData(prices=data.prices, macro={"DGS3MO": obs})
+    half = pd.DataFrame({"SPY": 0.5, "IEF": 0.0}, index=DATES)
+    before = run(half, data.with_cash_rate("DGS3MO").prices).returns
+    after = run(half, changed.with_cash_rate("DGS3MO").prices).returns
+    pd.testing.assert_series_equal(after.loc[:t], before.loc[:t])
+    assert after.loc[t:].iloc[1] != before.loc[t:].iloc[1]  # the night after close t
+
+
 def test_trend_followers_are_long_in_an_uptrend_and_out_in_a_downtrend() -> None:
     for strategy in (MovingAverageCrossover(fast=10, slow=50), TimeSeriesMomentum(lookback=60)):
         up = strategy.weights(_trend(1.0))["SPY"].dropna()

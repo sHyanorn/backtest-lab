@@ -65,6 +65,9 @@ describe('loading', () => {
   it('reads a report of the current format', () => {
     const report = committed('demo/momentum.json') as Record<string, unknown>
     expect(asReport({ ...report, schema_version: '1.1' })).toBeTruthy()
+    expect(
+      asReport({ ...report, schema_version: '1.2', cash_rate: 'DGS3MO' }),
+    ).toBeTruthy()
   })
 
   it('rejects another schema version', async () => {

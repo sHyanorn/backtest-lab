@@ -193,15 +193,20 @@ class JobStore:
             self._db.close()
 
 
-type Configuration = tuple[str, tuple[tuple[str, Param], ...], Costs]
+type Configuration = tuple[str, tuple[tuple[str, Param], ...], Costs, float | str]
 
 
 def _configurations(trials: Trials) -> list[Configuration]:
-    """Each trial's strategy, parameters with defaults filled, and costs."""
+    """Each trial's strategy, parameters with defaults filled, costs and cash rate."""
     name = strategy_name(trials.strategy)
     spec = specs(name)
     return [
-        (name, tuple((s.name, p.get(s.name, s.default)) for s in spec), trials.costs)
+        (
+            name,
+            tuple((s.name, p.get(s.name, s.default)) for s in spec),
+            trials.costs,
+            trials.cash_rate,
+        )
         for p in trials.params
     ]
 

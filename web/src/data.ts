@@ -81,11 +81,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-/** Accepts a report of a schema version this build was generated from (D041). */
+/** Accepts a report of a schema version this build was generated from (D041, D052). */
 export function asReport(value: unknown): Report {
   if (
     !isObject(value) ||
-    (value.schema_version !== '1.0' && value.schema_version !== '1.1')
+    (value.schema_version !== '1.0' &&
+      value.schema_version !== '1.1' &&
+      value.schema_version !== '1.2')
   ) {
     throw new Error('unsupported report format')
   }

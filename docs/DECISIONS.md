@@ -73,7 +73,7 @@
 
 ## D015 Cash, shorting and leverage
 - Date: 2026-11-08
-- Uninvested capital and short proceeds earn zero by default, consistent with `r_f = 0` in METHODS.md; a daily cash rate can be set (D051). Shorts pay no borrow fee. Gross exposure is capped at 1 by default
+- Uninvested capital and short proceeds earn zero by default, consistent with `r_f = 0` in METHODS.md; a daily cash rate or the 3-month Treasury rate of each day can be set (D051, D052). Shorts pay no borrow fee. Gross exposure is capped at 1 by default
 - A day that loses 100% or more ends the backtest: its return is -1 and later returns are 0
 - Limitation: the default of no interest on cash understates the returns of strategies that are often flat when rates are high
 
@@ -141,7 +141,7 @@
 - Date: 2026-11-08
 - A grid is rectangular: every combination of its axis values, enumerated with the last axis fastest, and the trial number is the position in that order. Numeric axes must be strictly increasing so that sensitivity neighbours are adjacent values; bool and string axes are categorical. A grid with any invalid combination is rejected before work starts
 - Trials run in a process pool. Each trial is a deterministic backtest of its parameters, and results are collected in grid order, so the output is identical for any number of processes. Market data and costs reach each worker once through the pool initializer, which works under the spawn start method used on Windows
-- Storage is one directory per search: `returns.parquet` (T x N net daily returns from the first date all trials are live, one column per trial) and `trials.json` (strategy, grid, costs, sample dates and each trial's parameters and first live date). The API keeps one directory per sweep; the dashboard reads the report instead of the matrix. The stored matrix, its `format_version` and `Trials.load` are there so that a report's statistics can be recomputed from its inputs outside this code; the API reads stored matrices back only to count earlier sweeps on the same data (D048)
+- Storage is one directory per search: `returns.parquet` (T x N net daily returns from the first date all trials are live, one column per trial) and `trials.json` (strategy, grid, costs, cash rate (D052), sample dates and each trial's parameters and first live date). The API keeps one directory per sweep; the dashboard reads the report instead of the matrix. The stored matrix, its `format_version` and `Trials.load` are there so that a report's statistics can be recomputed from its inputs outside this code; the API reads stored matrices back only to count earlier sweeps on the same data (D048)
 - A search takes a registered strategy's name or a strategy class (D049); stored trials record the registry name or the class name
 
 ## D024 Holdout and walk-forward defaults
@@ -213,7 +213,7 @@
 - `web/src/report.gen.ts` is generated from `docs/report.schema.json` with json-schema-to-typescript (`npm run gen:types`), and CI fails if the committed file differs. The loader accepts only `schema_version` 1.0 and checks the top-level sections before rendering
 - Post hoc results have no schema (D029), so their type is written by hand and the loader requires `post_hoc: true`
 - Rationale: one source of truth for the report format across the Python models, the API and the dashboard (D028)
-- See also D041: the loader also accepts `schema_version` 1.1
+- See also D041 and D052: the loader also accepts `schema_version` 1.1 and 1.2
 
 ## D034 Dashboard deployed to GitHub Pages by Actions
 - Date: 2026-11-08
@@ -349,7 +349,7 @@
 ## D048 A sweep's report counts earlier sweeps on the same data
 - Date: 2026-12-18
 - A sweep's report counted only its own trials, so a user who reran grids on the same ticker and dates got a deflated Sharpe ratio and a PBO computed as if each sweep were the first, although METHODS.md Section 5 counts every trial run on the data
-- A report now also counts the stored trials of each earlier finished sweep that traded one of its tickers, taken oldest first, when they share at least `Settings.min_days` dates with the sweep's own trials and those already counted; deleted results are not counted. A shorter overlap is not counted because it would leave the checks fewer days than a report needs. Trials are counted by configuration (strategy, parameters with their defaults, and costs), so a configuration run again on other dates, with another benchmark or inside a larger grid counts once; other costs give other returns, so they make another configuration
+- A report now also counts the stored trials of each earlier finished sweep that traded one of its tickers, taken oldest first, when they share at least `Settings.min_days` dates with the sweep's own trials and those already counted; deleted results are not counted. A shorter overlap is not counted because it would leave the checks fewer days than a report needs. Trials are counted by configuration (strategy, parameters with their defaults, costs and cash rate), so a configuration run again on other dates, with another benchmark or inside a larger grid counts once; other costs or another cash rate (D052) give other returns, so they make another configuration
 - The counted trials enter N, the variance of the Sharpe ratios, both estimates of the independent trials and PBO on the dates they all share; the selected trial keeps its own sample, and the DSR and PBO summaries name each counted sweep with its trials and those dates. Since N has no cap, CSCV evaluates its 12,870 combinations 64 at a time, which takes about 0.13 MB per trial at T = 8,000 (D017), and reports keep `schema_version` 1.1 because METHODS.md already defined their fields over every trial run on the data
 
 ## D049 Strategies outside the registry
@@ -367,6 +367,12 @@
 ## D051 Interest on cash
 - Date: 2026-12-18
 - The engine credited capital outside positions with nothing (D015), although the relative study already had a variant in which it earns the risk-free rate (D046)
-- `Prices.cash_rate` is a daily rate, 0 by default. The capital outside positions at a close, 1 minus the gross exposure of the drifted weights, earns it in the next day's overnight leg (D013), so a day that enters a position at its open earns the rate and a day that closes one does not, as in D046
+- `Prices.cash_rate` is a daily rate, 0 by default, or one rate per price date (D052). The capital outside positions at a close, 1 minus the gross exposure of the drifted weights, earns it in the next day's overnight leg (D013), so a day that enters a position at its open earns the rate and a day that closes one does not, as in D046
 - A short holds its capital as margin, so neither that capital nor the short's proceeds earn the rate, and shorts still pay no borrow fee; above a gross exposure of 1 the shortfall pays the rate
 - With the default of 0 every return is unchanged bit for bit, so the registered results stay as committed (D032)
+
+## D052 Cash at the 3-month Treasury rate of each day
+- Date: 2026-12-18
+- One daily cash rate for every day (D051) cannot show what cash earned when it was held: the 3-month Treasury yield averaged under 0.2% a year from 2009 to 2015 and in 2021, and 4.5% in 2007 and 5.3% in 2023
+- `Prices.cash_rate` also takes one rate per price date, and `MarketData.with_cash_rate` and the API's `cash_rate` take a daily rate of at most 0.001 in size, which keeps out yearly and percent figures, or "DGS3MO". With DGS3MO the night after each close earns the newest yield published by that close (D010), in percent a year, divided by 100 and by 252 trading days; over holidays and missing values the newest yield carries forward, and a price date with no yield observed in the 7 days before it, the age at which D011 calls a daily series stale, is refused with its date
+- `trials.json` and the report record the rate, the number or the series id, so a result can be reproduced from its saved files, and a sweep's configuration (D048) includes it, so sweeps that differ only in the rate count as separate trials. Reports have `schema_version` 1.2; files written before record no rate and read as 0, and a report refuses data whose rate differs from its trials', so the benchmark and walk-forward analysis earn the rate the trials did

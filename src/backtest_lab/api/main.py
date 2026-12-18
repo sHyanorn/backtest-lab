@@ -117,6 +117,7 @@ def _prepare(body: SweepRequest, market: Market, job_id: str | None = None) -> S
         benchmark = _benchmark(body, market)
         traded = sorted(symbols(body.strategy, params, "ticker"))
         data = market.between(body.start, body.end, traded, also=(benchmark,))
+        data = data.with_cash_rate(body.cash_rate)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     # Upper bound on the aligned days: dates where every traded ticker has a price,
@@ -219,7 +220,7 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
             strategy = build(body.strategy, params)
             _check_symbols(market, body.strategy, [params])
             tickers = sorted(symbols(body.strategy, [params], "ticker"))
-            data = market.between(body.start, body.end, tickers)
+            data = market.between(body.start, body.end, tickers).with_cash_rate(body.cash_rate)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         costs = Costs(body.costs.fee_bps, body.costs.slippage_bps)
@@ -236,6 +237,7 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
             strategy=body.strategy,
             params=params,
             costs=body.costs,
+            cash_rate=body.cash_rate,
             start=result.start.date(),
             end=returns.index[-1].date(),
             n_days=len(returns),

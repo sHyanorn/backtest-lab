@@ -30,16 +30,18 @@ WEIGHTS = pd.DataFrame(
 def simulate(weights: pd.DataFrame, prices: Prices, cost_rate: float = 0.0) -> np.ndarray:
     """Reference: track shares and cash, trade at each open to the previous close's target.
 
-    The capital that no position held at the previous close earns the cash rate overnight.
+    The capital that no position held at the previous close earns that close's cash rate
+    overnight.
     """
     o, c = prices.open.to_numpy(), prices.close.to_numpy()
     w = weights.fillna(0.0).to_numpy()
+    rate = np.broadcast_to(np.asarray(prices.cash_rate, dtype=np.float64), len(o))
     shares = np.zeros(o.shape[1])
     cash, value = 1.0, 1.0
     out = []
     for t in range(1, len(o)):
         idle = value - np.abs(shares * np.nan_to_num(c[t - 1])).sum()
-        at_open = cash + shares @ np.nan_to_num(o[t]) + prices.cash_rate * idle
+        at_open = cash + shares @ np.nan_to_num(o[t]) + rate[t - 1] * idle
         target = w[t - 1] * at_open
         traded = np.abs(target - shares * np.nan_to_num(o[t])).sum()
         at_open -= cost_rate * traded
@@ -101,6 +103,29 @@ def test_flat_capital_compounds_at_the_cash_rate() -> None:
     assert (short.iloc[1:] == 0.0).all()
 
 
+def test_flat_capital_earns_the_rate_of_each_night() -> None:
+    n = 250
+    dates = pd.bdate_range("2024-01-02", periods=n + 1).as_unit("us")
+    rates = pd.Series(np.random.default_rng(0).uniform(0, 7e-4, n + 1), index=dates, name="R")
+    constant = pd.DataFrame(100.0, index=dates, columns=["A"])
+    prices = Prices(open=constant, close=constant, cash_rate=rates)
+    returns = run(pd.DataFrame(0.0, index=dates, columns=["A"]), prices).returns
+    # The return of day t is the rate of the night after close t-1, set at that close.
+    np.testing.assert_allclose(returns.to_numpy(), rates.to_numpy()[:-1], rtol=0, atol=1e-15)
+    assert np.prod(1 + returns) - 1 == pytest.approx(np.prod(1 + rates.iloc[:-1]) - 1, rel=1e-12)
+
+
+def test_a_constant_rate_series_gives_the_returns_of_the_rate() -> None:
+    weights, prices = 0.6 * WEIGHTS, replace(PRICES, cash_rate=0.0003)
+    series = replace(prices, cash_rate=pd.Series(0.0003, index=DATES, name="R"))
+    for field in ("returns", "gross_returns", "turnover", "costs"):
+        pd.testing.assert_series_equal(
+            getattr(run(weights, series), field),
+            getattr(run(weights, prices), field),
+            check_exact=True,
+        )
+
+
 def test_matches_share_simulation_with_shorts_and_listing() -> None:
     rng = np.random.default_rng(0)
     n, k = 300, 4
@@ -126,6 +151,11 @@ def test_matches_share_simulation_with_shorts_and_listing() -> None:
     assert run(0.6 * weights, earning).returns.to_numpy() == pytest.approx(
         simulate(0.6 * weights, earning, Costs().rate), rel=1e-9, abs=1e-12
     )
+    rates = pd.Series(rng.uniform(0, 7e-4, n), index=dates, name="R")
+    varying = replace(prices, cash_rate=rates)
+    assert run(0.6 * weights, varying).returns.to_numpy() == pytest.approx(
+        simulate(0.6 * weights, varying, Costs().rate), rel=1e-9, abs=1e-12
+    )
 
 
 def test_warmup_rows_are_flat_and_start_is_reported() -> None:
@@ -146,6 +176,14 @@ def test_rejects_invalid_inputs() -> None:
     gap = Prices(open=open_, close=PRICES.close)
     with pytest.raises(ValueError, match="without overnight prices"):
         run(WEIGHTS, gap, ZERO)
+    with pytest.raises(ValueError, match="one rate per price date"):
+        replace(PRICES, cash_rate=pd.Series(0.0, index=DATES[1:], name="R"))
+    with pytest.raises(ValueError, match="needs a name"):
+        replace(PRICES, cash_rate=pd.Series(0.0, index=DATES))
+    # A yearly or percent figure, or a gap, given as a daily rate
+    for rate in (0.05, 5.0, np.nan, pd.Series([0.0, np.nan, 0.0, 0.0], index=DATES, name="R")):
+        with pytest.raises(ValueError, match="daily rate"):
+            replace(PRICES, cash_rate=rate)
 
 
 def test_ruin_stops_the_backtest() -> None:

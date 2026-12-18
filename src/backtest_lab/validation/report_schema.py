@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from backtest_lab.validation.search import Param
 
-SCHEMA_VERSION: Final = "1.1"
+SCHEMA_VERSION: Final = "1.2"
 
 type Verdict = Literal["green", "yellow", "red"]
 # A check that would pass on too few independent trials has no colour (D041).
@@ -289,10 +289,11 @@ class Series(_Model):
 
 
 class Report(_Model):
-    schema_version: Literal["1.0", "1.1"]  # 1.0: the frozen demo reports (D032)
+    schema_version: Literal["1.0", "1.1", "1.2"]  # 1.0: the frozen demo reports (D032)
     strategy: StrategyInfo
     sample: Sample
     costs: CostInfo
+    cash_rate: float | str = 0.0  # daily rate or series id (D052); absent before 1.2
     selected: Selected
     benchmark: Benchmark
     overall: Overall

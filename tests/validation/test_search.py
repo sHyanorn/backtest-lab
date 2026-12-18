@@ -1,4 +1,6 @@
+import json
 import multiprocessing
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -6,8 +8,8 @@ import pandas as pd
 import pytest
 
 from backtest_lab.engine.backtest import Costs, run
-from backtest_lab.strategies import MovingAverageCrossover
-from backtest_lab.validation.search import Grid, GridCancelled, Trials, run_grid
+from backtest_lab.strategies import MarketData, MovingAverageCrossover
+from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Trials, run_grid
 from backtest_lab.validation.sensitivity import neighbours
 from tests.factories import synthetic_market
 
@@ -141,6 +143,27 @@ def test_save_and_load_round_trip(tmp_path: Path) -> None:
     assert loaded.costs == trials.costs
     assert loaded.strategy == trials.strategy
     assert loaded.starts == trials.starts
+
+
+def test_trials_record_the_cash_rate(tmp_path: Path) -> None:
+    prices = synthetic_market(n=100).prices
+    series = pd.Series(1e-4, index=prices.close.index, name="DGS3MO")
+    cases: list[tuple[float | pd.Series, float | str]] = [
+        (0.0, 0.0),
+        (2e-4, 2e-4),
+        (series, "DGS3MO"),
+    ]
+    for rate, recorded in cases:
+        data = MarketData(replace(prices, cash_rate=rate))
+        trials = run_grid("ma_crossover", GRID, data, processes=1)
+        trials.save(tmp_path / str(recorded))
+        meta = json.loads((tmp_path / str(recorded) / META_FILE).read_text(encoding="utf-8"))
+        loaded = Trials.load(tmp_path / str(recorded))
+        assert trials.cash_rate == meta["cash_rate"] == loaded.cash_rate == recorded
+    # Files written before the rate was recorded read as 0.
+    meta.pop("cash_rate")
+    (tmp_path / "DGS3MO" / META_FILE).write_text(json.dumps(meta), encoding="utf-8")
+    assert Trials.load(tmp_path / "DGS3MO").cash_rate == 0.0
 
 
 @pytest.mark.parametrize("processes", [1, 2])

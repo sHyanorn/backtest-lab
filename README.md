@@ -138,7 +138,7 @@ npx playwright install chromium && npm run e2e
 - The momentum search is a simplified time-series momentum: fully long after a positive trailing total return and short or flat after a negative one, decided every day, without the volatility scaling, excess returns and monthly rebalancing of Moskowitz, Ooi & Pedersen (2012).
 - The tests against buy and hold are unlikely to find small true differences; their two limits are stated with the results above.
 - The demo trades SPY only. The individual stocks in the data were chosen because they exist today: survivorship bias ([D009](docs/DECISIONS.md#d009-instrument-universe)).
-- Cash earns nothing unless `Prices.cash_rate` sets a daily rate, and shorts pay no borrow fee ([D015](docs/DECISIONS.md#d015-cash-shorting-and-leverage), [D051](docs/DECISIONS.md#d051-interest-on-cash)).
+- Cash earns nothing by default. `MarketData.with_cash_rate` and a sweep's `cash_rate` set a daily rate or the 3-month Treasury rate of each day (`"DGS3MO"`), which reports record. Shorts pay no borrow fee ([D015](docs/DECISIONS.md#d015-cash-shorting-and-leverage), [D051](docs/DECISIONS.md#d051-interest-on-cash), [D052](docs/DECISIONS.md#d052-cash-at-the-3-month-treasury-rate-of-each-day)).
 - Macro data is the latest revised vintage ([D010](docs/DECISIONS.md#d010-macro-publication-lag-and-revisions)).
 - The API has no authentication, so keep it on 127.0.0.1 ([D016](docs/DECISIONS.md#d016-api-scope-and-data)).
 

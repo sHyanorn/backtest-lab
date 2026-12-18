@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.engine.metrics import ANNUALIZATION, max_drawdown, summarize
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation import report as report_module
@@ -235,6 +236,53 @@ def test_a_strategy_outside_the_registry_gives_the_registered_report() -> None:
         "ma_crossover",
     )
     assert got == want
+
+
+def test_a_constant_rate_series_gives_the_report_of_the_rate() -> None:
+    trials, data, plain = _ma_case()
+    rate = 2e-4
+    series = pd.Series(rate, index=data.prices.close.index, name="FLAT")
+
+    def report(prices: Prices) -> Report:
+        market = MarketData(prices)
+        searched = run_grid("ma_crossover", trials.grid, market, processes=1)
+        return build_report(searched, market, "SPY", SETTINGS)
+
+    number = report(replace(data.prices, cash_rate=rate))
+    named = report(replace(data.prices, cash_rate=series))
+    assert (plain.cash_rate, number.cash_rate, named.cash_rate) == (0.0, rate, "FLAT")
+    assert number.selected.metrics != plain.selected.metrics
+    # Apart from the recorded rate, the number or the series' name, every byte is the same.
+    same = named.model_copy(update={"cash_rate": rate})
+    assert same.model_dump_json(indent=2) == number.model_dump_json(indent=2)
+
+
+def test_a_report_refuses_data_with_another_cash_rate() -> None:
+    trials, data, _ = _ma_case()
+    with pytest.raises(ValueError, match="cash rate"):
+        build_report(trials, data.with_cash_rate(2e-4), "SPY", SETTINGS)
+
+
+def test_reports_written_before_the_cash_rate_read_as_zero() -> None:
+    _, _, report = _ma_case()
+    assert report.schema_version == "1.2"
+    old = report.model_dump(mode="json") | {"schema_version": "1.1"}
+    del old["cash_rate"]
+    assert Report.model_validate(old).cash_rate == 0.0
+    for path in DEMO.glob("*.json"):
+        assert Report.model_validate_json(path.read_text(encoding="utf-8")).cash_rate == 0.0
+
+
+def test_buy_and_hold_earns_the_cash_rate_until_it_lists() -> None:
+    prices = synthetic_market(n=300, tickers=("SPY", "IEF"), seed=4).prices
+    listed = np.arange(300)[:, None] >= [0, 100]  # IEF lists on row 100
+    rates = pd.Series(np.linspace(1e-4, 3e-4, 300), index=prices.close.index, name="R")
+    market = MarketData(
+        Prices(prices.open.where(listed), prices.close.where(listed), cash_rate=rates)
+    )
+    held = buy_and_hold("IEF", market, Costs())
+    # Flat through the open of row 101, so each night up to then pays the cash rate.
+    np.testing.assert_allclose(held.iloc[:100], rates.iloc[:100], rtol=1e-12)
 
 
 def test_statistics_receive_the_documented_inputs() -> None:

@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from backtest_lab.data.macro import Frequency, parse
+from backtest_lab.data.macro import Frequency, cash_rate, parse
 
 DAILY_CSV = """observation_date,DGS10
 2024-03-28,4.20
@@ -51,6 +51,37 @@ def test_dates_match_price_date_type() -> None:
 def test_rejects_unexpected_layout() -> None:
     with pytest.raises(ValueError, match="unexpected columns"):
         parse("<html>error</html>", "DGS10", Frequency.DAILY)
+
+
+# Columbus Day, 2024-10-14, has no value and the Fed is closed.
+CASH_CSV = """observation_date,DGS3MO
+2024-10-09,4.60
+2024-10-10,4.62
+2024-10-11,4.61
+2024-10-14,.
+2024-10-15,4.63
+2024-10-16,4.65
+"""
+
+
+def test_the_cash_rate_is_the_yield_published_by_each_close() -> None:
+    obs = parse(CASH_CSV, "DGS3MO", Frequency.DAILY)
+    rate = cash_rate("DGS3MO", obs, pd.bdate_range("2024-10-10", "2024-10-23").as_unit("us"))
+    # Each value is published the next Fed business day, so the one for 10-11 on 10-15,
+    # and the newest one published carries forward until the next.
+    yields = [4.60, 4.62, 4.62, 4.61, 4.63, 4.65, 4.65, 4.65, 4.65, 4.65]
+    assert rate.name == "DGS3MO"
+    assert rate.to_list() == [y / 100 / 252 for y in yields]
+
+
+def test_the_cash_rate_refuses_dates_the_cache_does_not_cover() -> None:
+    obs = parse(CASH_CSV, "DGS3MO", Frequency.DAILY)
+    # Nothing is published by 2024-10-09, and no later value is filled backward.
+    with pytest.raises(ValueError, match="no DGS3MO value from the 7 days before 2024-10-09"):
+        cash_rate("DGS3MO", obs, pd.bdate_range("2024-10-09", "2024-10-23").as_unit("us"))
+    # The newest value, of 2024-10-16, is more than 7 days old on 2024-10-24 (D011).
+    with pytest.raises(ValueError, match="before 2024-10-24"):
+        cash_rate("DGS3MO", obs, pd.bdate_range("2024-10-10", "2024-10-25").as_unit("us"))
 
 
 @pytest.mark.network

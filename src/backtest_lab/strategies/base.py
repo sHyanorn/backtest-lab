@@ -1,11 +1,12 @@
 """Strategy interface."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import Protocol
+from dataclasses import dataclass, field, replace
+from typing import Literal, Protocol
 
 import pandas as pd
 
+from backtest_lab.data.macro import cash_rate, published
 from backtest_lab.engine.backtest import Prices
 
 # dataclass field metadata keys
@@ -39,18 +40,18 @@ class MarketData:
 
     def macro_as_of(self, series_id: str) -> pd.Series:
         """Newest observation whose available_date is on or before each price date."""
-        obs = self.macro[series_id].sort_values(["available_date", "date"])
-        # A release of an older period after a newer one does not replace the newer value.
-        obs = obs[obs["date"] >= obs["date"].cummax()]
-        dates = pd.DataFrame({"t": self.prices.close.index})
-        merged = pd.merge_asof(
-            dates,
-            obs[["available_date", "value"]].astype({"available_date": dates["t"].dtype}),
-            left_on="t",
-            right_on="available_date",
-            direction="backward",
-        )
-        return pd.Series(merged["value"].to_numpy(), index=self.prices.close.index, name=series_id)
+        newest = published(self.macro[series_id], pd.DatetimeIndex(self.prices.close.index))
+        return newest["value"].rename(series_id)
+
+    def with_cash_rate(self, rate: float | Literal["DGS3MO"]) -> MarketData:
+        """These data with capital outside positions earning `rate` (D051, D052): a daily
+        rate, or "DGS3MO" for the 3-month Treasury yield published by each close."""
+        if not isinstance(rate, str):
+            return replace(self, prices=replace(self.prices, cash_rate=rate))
+        if rate not in self.macro:
+            raise ValueError(f"no macro data for {rate!r}")
+        rates = cash_rate(rate, self.macro[rate], pd.DatetimeIndex(self.prices.close.index))
+        return replace(self, prices=replace(self.prices, cash_rate=rates))
 
 
 class Strategy(Protocol):

@@ -6,7 +6,7 @@ import time
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 import pytest
@@ -52,7 +52,12 @@ def wait(client: TestClient, job_id: str, timeout: float = 120.0) -> dict[str, A
 
 
 def direct_report(
-    data_dir: Path, grid: Grid, strategy: str, benchmark: str, earlier: Sequence[str] = ()
+    data_dir: Path,
+    grid: Grid,
+    strategy: str,
+    benchmark: str,
+    earlier: Sequence[str] = (),
+    cash_rate: float | Literal["DGS3MO"] = 0.0,
 ) -> bytes:
     """The report computed without the API, as the demo runner does, counting the stored
     trials of the `earlier` sweeps."""
@@ -60,7 +65,7 @@ def direct_report(
     data = MarketData(
         prices=load_prices(con, [benchmark]),
         macro={s: macro_series(con, s) for s in ("DGS10", "DGS3MO")},
-    )
+    ).with_cash_rate(cash_rate)
     trials = run_grid(strategy, grid, data, processes=1)
     stored = [(i, Trials.load(data_dir / "jobs" / i / TRIALS_DIR).returns) for i in earlier]
     report = build_report(trials, data, benchmark, Settings(), stored)
@@ -142,6 +147,51 @@ def test_each_configuration_counts_once_across_sweeps(tmp_path: Path) -> None:
             report = client.get(f"/api/sweeps/{status['id']}/report").json()
             counts.append(report["checks"]["deflated_sharpe"]["metrics"]["n_trials"])
     assert counts == [4, 4, 6, 6, 6, 6]
+
+
+def test_a_sweep_earns_and_records_the_cash_rate(client: TestClient, data_dir: Path) -> None:
+    status = wait(
+        client, client.post("/api/sweeps", json=SWEEP | {"cash_rate": "DGS3MO"}).json()["id"]
+    )
+    assert status["status"] == "done", status
+    report = client.get(f"/api/sweeps/{status['id']}/report")
+    assert report.json()["cash_rate"] == "DGS3MO"
+    assert report.content == direct_report(
+        data_dir, GRID, "ma_crossover", "SPY", cash_rate="DGS3MO"
+    )
+    trials = Trials.load(data_dir / "jobs" / status["id"] / TRIALS_DIR)
+    assert trials.cash_rate == "DGS3MO"
+
+
+def test_sweeps_that_differ_only_in_the_cash_rate_count_as_separate_trials(
+    data_dir: Path,
+) -> None:
+    with local_client(create_app(data_dir, processes=1)) as client:
+
+        def count(sweep: dict[str, Any]) -> int:
+            status = wait(client, client.post("/api/sweeps", json=sweep).json()["id"])
+            assert status["status"] == "done", status
+            report = client.get(f"/api/sweeps/{status['id']}/report").json()
+            if sweep is SWEEP:  # as if written before trials recorded the rate
+                meta = data_dir / "jobs" / status["id"] / TRIALS_DIR / "trials.json"
+                meta.write_text(re.sub(r'\n  "cash_rate": [^\n]*', "", meta.read_text()))
+            return int(report["checks"]["deflated_sharpe"]["metrics"]["n_trials"])
+
+        counts = [
+            count(SWEEP),
+            count(SWEEP | {"cash_rate": "DGS3MO"}),
+            count(SWEEP | {"cash_rate": 1e-4}),
+            count(SWEEP | {"cash_rate": "DGS3MO"}),  # a repeated request counts once
+            count(SWEEP | {"cash_rate": 0}),  # as does the first, which reads as rate 0
+        ]
+    assert counts == [4, 8, 12, 12, 12]
+
+
+def test_a_cash_rate_the_cache_does_not_cover_is_rejected(late_macro_dir: Path) -> None:
+    with local_client(create_app(late_macro_dir, processes=1)) as client:
+        r = client.post("/api/sweeps", json=SWEEP | {"cash_rate": "DGS3MO"})
+    assert r.status_code == 422
+    assert "no DGS3MO value from the 7 days before 2010-01-04" in r.text
 
 
 def test_earlier_sweeps_count_oldest_first_while_all_trials_share_enough_days() -> None:
@@ -242,6 +292,8 @@ def test_categorical_axis_reaches_the_report(client: TestClient) -> None:
             "risk_on and risk_off must differ",
         ),
         ({"surprise": True}, "Extra inputs"),
+        ({"cash_rate": "DGS10"}, "DGS3MO"),
+        ({"cash_rate": 0.05}, "daily rate"),  # a yearly rate
     ],
 )
 def test_invalid_sweeps_are_rejected_before_queueing(

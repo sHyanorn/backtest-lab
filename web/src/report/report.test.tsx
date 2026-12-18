@@ -76,6 +76,25 @@ describe('overview', () => {
     )
     expect(screen.getByText('Zero-cost reference')).toBeTruthy()
   })
+
+  it('states what cash earned', () => {
+    const report = load('momentum')
+    const { unmount } = render(
+      <Overview report={report} title="M" kind="Pre-registered" />,
+    )
+    expect(screen.getByText('Cash earns nothing')).toBeTruthy()
+    unmount()
+    render(
+      <Overview
+        report={{ ...report, schema_version: '1.2', cash_rate: 'DGS3MO' }}
+        title="M"
+        kind="Custom sweep"
+      />,
+    )
+    expect(
+      screen.getByText('Cash earns the DGS3MO rate of each day'),
+    ).toBeTruthy()
+  })
 })
 
 describe('check cards', () => {

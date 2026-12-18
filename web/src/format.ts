@@ -42,6 +42,13 @@ export function costText(costs: {
   return `${bps(costs.fee_bps)} bp fees + ${bps(costs.slippage_bps)} bps slippage per side`
 }
 
+/** What capital outside positions earned each night (D052); reports before 1.2 record
+ * nothing, which is no interest. */
+export function cashText(rate: number | string = 0): string {
+  if (typeof rate === 'string') return `Cash earns the ${rate} rate of each day`
+  return rate === 0 ? 'Cash earns nothing' : `Cash earns ${rate} a day`
+}
+
 export function count(value: number): string {
   return value.toLocaleString('en-US')
 }

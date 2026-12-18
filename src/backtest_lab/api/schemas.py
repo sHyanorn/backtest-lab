@@ -17,6 +17,9 @@ from backtest_lab.api.params import SymbolKind, TypeName
 from backtest_lab.validation import report_schema as rs
 
 type Value = StrictBool | StrictInt | StrictFloat | Annotated[str, StringConstraints(max_length=32)]
+# What capital outside positions earns each night: a daily rate, or the 3-month Treasury
+# yield published by each close (D052).
+type CashRate = float | Literal["DGS3MO"]
 
 
 class _Request(BaseModel):
@@ -38,6 +41,7 @@ class BacktestRequest(_Request):
     start: date | None = None
     end: date | None = None
     costs: CostsIn = CostsIn()
+    cash_rate: CashRate = 0.0
 
 
 class ParamInfo(_Response):
@@ -64,6 +68,7 @@ class BacktestResponse(_Response):
     strategy: str
     params: dict[str, Value]
     costs: CostsIn
+    cash_rate: CashRate
     start: date  # first date whose return follows a valid signal
     end: date
     n_days: int
@@ -80,6 +85,7 @@ class SweepRequest(_Request):
     start: date | None = None
     end: date | None = None
     costs: CostsIn = CostsIn()
+    cash_rate: CashRate = 0.0
     benchmark: str | None = None  # default: the strategy's ticker (D017)
 
 

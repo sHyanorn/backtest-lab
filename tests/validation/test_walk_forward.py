@@ -100,8 +100,13 @@ def test_window_invariants(n: int, is_len: int, oos_len: int, anchored: bool) ->
         assert e - s == (e if anchored else is_len)
 
 
-def test_fixed_parameters_reproduce_the_trial_after_entry() -> None:
+@pytest.mark.parametrize("cash", [False, True])
+def test_fixed_parameters_reproduce_the_trial_after_entry(cash: bool) -> None:
     data = synthetic_market(n=600, seed=5)
+    if cash:  # the walk-forward series earns the rate as the trials do
+        dates = data.prices.close.index
+        rates = pd.Series(np.linspace(1e-4, 3e-4, len(dates)), index=dates, name="R")
+        data = MarketData(replace(data.prices, cash_rate=rates))
     trials = run_grid("ma_crossover", Grid.of({"fast": [5], "slow": [20]}), data, processes=1)
     result = walk_forward(trials, data, is_len=200, oos_len=100, anchored=False)
     assert len(result.windows) == 3

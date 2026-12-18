@@ -221,12 +221,18 @@ def build_report(
     earlier: Sequence[tuple[str, pd.DataFrame]] = (),
 ) -> rs.Report:
     """Run every check on `trials` and compare the selected trial with buy and hold of
-    `benchmark` over the same dates (D021).
+    `benchmark` over the same dates (D021). `data` must have the cash rate the trials
+    were run with, which the benchmark and walk-forward analysis earn too (D052).
 
     `earlier` holds the id and trial returns of each earlier sweep on the same data. Their
     trials join this one's in N, the variance of the Sharpe ratios, N-hat and PBO, on the
     dates all of them share (METHODS.md Section 5).
     """
+    if data.prices.recorded_cash_rate != trials.cash_rate:
+        raise ValueError(
+            f"the trials were run with the cash rate {trials.cash_rate!r}, the data have "
+            f"{data.prices.recorded_cash_rate!r}"
+        )
     frame = trials.returns
     x = frame.to_numpy(dtype=np.float64)
     n_days, n_trials = x.shape
@@ -294,6 +300,7 @@ def build_report(
         ),
         sample=rs.Sample(start=dates[0].date(), end=dates[-1].date(), n_days=n_days, years=years),
         costs=rs.CostInfo(fee_bps=trials.costs.fee_bps, slippage_bps=trials.costs.slippage_bps),
+        cash_rate=trials.cash_rate,
         selected=rs.Selected(trial=best, params=params[best], metrics=selected),
         benchmark=rs.Benchmark(
             name=name,
