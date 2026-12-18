@@ -49,7 +49,7 @@ from backtest_lab.validation.search import Grid, Param, Params
 # browser; the Host header it sends is that name.
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
 NO_MARKET = "no market data; run python -m backtest_lab.data.update"
-MAX_TRIALS = 500  # CSCV peaks near 0.7 MB per trial (D017)
+MAX_TRIALS = 500  # per sweep; a report also counts earlier sweeps (D017, D048)
 MAX_QUEUED = 10
 DEFAULT_PROCESSES = 4
 _JOB_ID = re.compile(r"[0-9a-f]{32}")
@@ -132,6 +132,7 @@ def _prepare(body: SweepRequest, market: Market, job_id: str | None = None) -> S
         )
     return SweepJob(
         id=job_id or uuid.uuid4().hex,
+        request=body.model_dump_json(),
         strategy=body.strategy,
         grid=grid,
         data=data,
@@ -252,9 +253,7 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
     def create_sweep(body: SweepRequest, request: Request) -> SweepCreated:
         job = _prepare(body, _market(request))
         store: JobStore = request.app.state.store
-        if not store.enqueue(
-            job.id, job.strategy, body.model_dump_json(), len(job.grid), MAX_QUEUED
-        ):
+        if not store.enqueue(job.id, job.strategy, job.request, len(job.grid), MAX_QUEUED):
             raise HTTPException(429, f"{MAX_QUEUED} sweeps are already waiting; try again later")
         request.app.state.runner.submit(job)
         return SweepCreated(id=job.id)

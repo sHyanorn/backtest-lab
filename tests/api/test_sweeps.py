@@ -120,15 +120,36 @@ def test_a_report_does_not_count_sweeps_on_other_data(tmp_path: Path) -> None:
     assert "earlier sweeps" not in dsr["summary"]
 
 
+def test_a_repeated_request_counts_its_trials_once(tmp_path: Path) -> None:
+    write_cache(tmp_path)
+    other = SWEEP | {"axes": {"fast": [8, 15, 20], "slow": [60, 80]}}
+    with local_client(create_app(tmp_path, processes=1)) as client:
+
+        def run(sweep: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+            status = wait(client, client.post("/api/sweeps", json=sweep).json()["id"])
+            assert status["status"] == "done", status
+            report = client.get(f"/api/sweeps/{status['id']}/report").json()
+            return str(status["id"]), report["checks"]["deflated_sharpe"]
+
+        first, _ = run(SWEEP)
+        _, again = run(SWEEP)
+        _, last = run(other)
+    assert again["metrics"]["n_trials"] == 4
+    assert "earlier sweeps" not in again["summary"]
+    assert last["metrics"]["n_trials"] == 4 + 6
+    assert f"earlier sweeps on the same data (sweep {first}: 4)" in last["summary"]
+
+
 def test_earlier_sweeps_count_oldest_first_while_all_trials_share_enough_days() -> None:
     days = pd.bdate_range("2010-01-04", periods=3000)
 
-    def returns(first: int, end: int) -> pd.DataFrame:
-        return pd.DataFrame(0.0, index=days[first:end], columns=pd.RangeIndex(2))
+    def sweep(job_id: str, first: int, end: int) -> tuple[str, str, pd.DataFrame]:
+        returns = pd.DataFrame(0.0, index=days[first:end], columns=pd.RangeIndex(2))
+        return job_id, json.dumps({"start": first, "end": end}), returns
 
-    stored = [("a", returns(0, 2000)), ("b", returns(1000, 3000)), ("c", returns(0, 1600))]
+    stored = [sweep("a", 0, 2000), sweep("b", 1000, 3000), sweep("c", 0, 1600)]
     # b shares 1,000 days with the trials of this sweep and of a
-    assert [i for i, _ in same_data(days, stored, 1512)] == ["a", "c"]
+    assert [i for i, _ in same_data(days, "{}", stored, 1512)] == ["a", "c"]
 
 
 def test_report_states_default_parameters(client: TestClient) -> None:
@@ -340,8 +361,9 @@ def test_restart_keeps_finished_sweeps_fails_the_interrupted_one_and_runs_the_qu
         assert interrupted["status"] == "failed"
         assert "restarted" in interrupted["error"]
         assert wait(client, waiting)["status"] == "done"
+        # It repeats the finished sweep's request, so that sweep is not counted (D048).
         assert client.get(f"/api/sweeps/{waiting}/report").content == direct_report(
-            tmp_path, GRID, "ma_crossover", "SPY", [done["id"]]
+            tmp_path, GRID, "ma_crossover", "SPY"
         )
         # A stored request the server can no longer check fails instead of blocking the start.
         assert client.get(f"/api/sweeps/{stale}").json()["status"] == "failed"

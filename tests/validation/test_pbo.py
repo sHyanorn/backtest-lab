@@ -1,9 +1,11 @@
 import itertools
 import math
+import tracemalloc
 
 import numpy as np
 import pytest
 
+from backtest_lab.validation import pbo
 from backtest_lab.validation.pbo import cscv, n_combinations, selection_logits
 from backtest_lab.validation.selection import daily_sharpe_ratios
 
@@ -99,6 +101,40 @@ def test_random_control() -> None:
 def test_planted_edge(seed: int) -> None:
     result = cscv(_noise(seed) + np.linspace(0, 0.002, 100), blocks=16)
     assert result.pbo < 0.1
+
+
+def test_memory_stays_below_one_matrix_of_combinations_by_trials() -> None:
+    # A report also counts earlier sweeps (D048), so N has no cap: CSCV must not hold
+    # 12,870 x N values at once.
+    x = 0.01 * np.random.default_rng(0).standard_normal((320, 200))
+    tracemalloc.start()
+    try:
+        cscv(x, blocks=16)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < n_combinations(16) * x.shape[1] * x.itemsize
+
+
+@pytest.mark.parametrize("chunk", [1, 7, 12_870])
+def test_results_do_not_depend_on_the_chunk_size(
+    chunk: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    x = np.round(np.random.default_rng(4).normal(0, 2, (320, 40))) / 100  # many ties
+    want = cscv(x, blocks=16)
+    monkeypatch.setattr(pbo, "CHUNK", chunk)
+    got = cscv(x, blocks=16)
+    for field in ("logits", "winners", "is_daily_sharpe", "oos_daily_sharpe"):
+        np.testing.assert_array_equal(getattr(got, field), getattr(want, field))
+
+
+def test_identical_trials_tie_in_every_split() -> None:
+    # Block sums are added in block order. A matrix product orders them by its shapes,
+    # which gave some identical columns a different last bit.
+    x = np.repeat(_noise(5)[:320, :1], 300, axis=1)
+    result = cscv(x, blocks=16)
+    assert (result.winners == 0).all()
+    assert (result.logits == 0).all()
 
 
 def test_rejects_invalid_inputs() -> None:

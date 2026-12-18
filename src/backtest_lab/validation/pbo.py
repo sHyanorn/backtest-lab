@@ -11,6 +11,8 @@ import numpy.typing as npt
 from backtest_lab.engine.metrics import ZERO_TOL
 from backtest_lab.validation.selection import Matrix
 
+CHUNK = 64  # combinations evaluated at a time, to bound memory (D017)
+
 
 def n_combinations(blocks: int) -> int:
     return math.comb(blocks, blocks // 2)
@@ -30,19 +32,29 @@ def selection_logits(is_perf: Matrix, oos_perf: Matrix) -> Matrix:
     return np.asarray(np.log(omega / (1 - omega)), dtype=np.float64)
 
 
+def _union_sum(blocks: npt.NDArray[np.intp], values: Matrix) -> Matrix:
+    """Sum of `values` (one row per block) over each union of blocks (rows of `blocks`),
+    added in block order. A matrix product lets BLAS choose the order by the shapes, so
+    identical columns could differ in the last bit and stop tying."""
+    out = values[blocks[:, 0]]
+    for j in range(1, blocks.shape[1]):
+        out += values[blocks[:, j]]
+    return out
+
+
 def _union_daily_sharpe(
-    members: Matrix, length: int, centre: Matrix, dev: Matrix, m2: Matrix
+    blocks: npt.NDArray[np.intp], length: int, centre: Matrix, dev: Matrix, m2: Matrix
 ) -> Matrix:
-    """Daily Sharpe ratio of each column over each union of blocks (rows of `members`).
+    """Daily Sharpe ratio of each column over each union of blocks (rows of `blocks`).
 
     Uses per-block means as deviations `dev` from a per-column `centre` and per-block
     sums of squared deviations `m2`, so a constant column has zero variance up to
     rounding instead of the cancellation error of raw sums of squares.
     """
-    k = members.sum(axis=1, keepdims=True)
+    k = blocks.shape[1]
     count = k * length
-    dev_bar = (members @ dev) / k
-    total_m2 = members @ m2 + length * (members @ dev**2) - count * dev_bar**2
+    dev_bar = _union_sum(blocks, dev) / k
+    total_m2 = _union_sum(blocks, m2) + length * _union_sum(blocks, dev**2) - count * dev_bar**2
     std = np.sqrt(np.maximum(total_m2, 0.0) / (count - 1))
     with np.errstate(divide="ignore", invalid="ignore"):
         sr = np.where(std >= ZERO_TOL, (centre + dev_bar) / std, np.nan)
@@ -75,8 +87,8 @@ class CSCV:
 
 
 def cscv(returns: npt.ArrayLike, blocks: int) -> CSCV:
-    """CSCV over all C(S, S/2) splits of S contiguous blocks; the earliest T mod S rows
-    are dropped."""
+    """CSCV over all C(S, S/2) splits of S contiguous blocks, `CHUNK` splits at a time; the
+    earliest T mod S rows are dropped."""
     x = np.asarray(returns, dtype=np.float64)
     if x.ndim != 2 or blocks < 2 or blocks % 2:
         raise ValueError("need a 2-D matrix and an even number of blocks")
@@ -90,19 +102,23 @@ def cscv(returns: npt.ArrayLike, blocks: int) -> CSCV:
     m2 = ((split - means[:, None, :]) ** 2).sum(axis=1)
     dev = means - centre
 
-    chosen = np.array(list(itertools.combinations(range(blocks), blocks // 2)))
-    members = np.zeros((len(chosen), blocks))
-    members[np.arange(len(chosen))[:, None], chosen] = 1.0
-    is_perf = _union_daily_sharpe(members, length, centre, dev, m2)
-    oos_perf = _union_daily_sharpe(1.0 - members, length, centre, dev, m2)
-
-    rows = np.arange(len(members))
-    winner = np.argmax(is_perf, axis=1)
+    halves = list(itertools.combinations(range(blocks), blocks // 2))
+    chosen = np.array(halves)
+    rest = np.array([[b for b in range(blocks) if b not in half] for half in halves])
+    logits, is_sr, oos_sr = np.empty(len(halves)), np.empty(len(halves)), np.empty(len(halves))
+    winners = np.empty(len(halves), dtype=np.intp)
+    for lo in range(0, len(halves), CHUNK):
+        out = slice(lo, lo + CHUNK)
+        is_perf = _union_daily_sharpe(chosen[out], length, centre, dev, m2)
+        oos_perf = _union_daily_sharpe(rest[out], length, centre, dev, m2)
+        rows, winner = np.arange(len(is_perf)), np.argmax(is_perf, axis=1)
+        logits[out], winners[out] = selection_logits(is_perf, oos_perf), winner
+        is_sr[out], oos_sr[out] = is_perf[rows, winner], oos_perf[rows, winner]
     return CSCV(
-        logits=selection_logits(is_perf, oos_perf),
-        is_daily_sharpe=is_perf[rows, winner],
-        oos_daily_sharpe=oos_perf[rows, winner],
-        winners=winner,
+        logits=logits,
+        is_daily_sharpe=is_sr,
+        oos_daily_sharpe=oos_sr,
+        winners=winners,
         n_trials=n,
         n_blocks=blocks,
     )

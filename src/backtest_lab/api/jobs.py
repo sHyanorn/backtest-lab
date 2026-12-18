@@ -167,12 +167,12 @@ class JobStore:
             (_now(), trial, json.dumps(params), verdict, job_id),
         )
 
-    def stored_returns(self, tickers: set[str]) -> Iterator[tuple[str, pd.DataFrame]]:
-        """Id and trial returns of every finished sweep that traded one of `tickers`, oldest
-        first, skipping those whose results were deleted."""
+    def stored_returns(self, tickers: set[str]) -> Iterator[tuple[str, str, pd.DataFrame]]:
+        """Id, request and trial returns of every finished sweep that traded one of
+        `tickers`, oldest first, skipping those whose results were deleted."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id FROM jobs WHERE status = 'done' ORDER BY rowid"
+                "SELECT id, request FROM jobs WHERE status = 'done' ORDER BY rowid"
             ).fetchall()
         for row in rows:
             directory = self.directory(row["id"]) / TRIALS_DIR
@@ -180,7 +180,7 @@ class JobStore:
                 continue
             meta = json.loads((directory / META_FILE).read_text(encoding="utf-8"))
             if tickers & symbols(meta["strategy"], Grid.from_json(meta["grid"]).params(), "ticker"):
-                yield row["id"], Trials.load(directory).returns
+                yield row["id"], row["request"], Trials.load(directory).returns
 
     def failed(self, job_id: str, error: str) -> None:
         self._write(
@@ -194,23 +194,28 @@ class JobStore:
 
 
 def same_data(
-    dates: pd.Index, stored: Iterable[tuple[str, pd.DataFrame]], min_days: int
+    dates: pd.Index,
+    request: str,
+    stored: Iterable[tuple[str, str, pd.DataFrame]],
+    min_days: int,
 ) -> list[tuple[str, pd.DataFrame]]:
     """The earlier sweeps a report counts (METHODS.md Section 5), taken oldest first: each
     whose trials share at least `min_days` dates with this sweep's `dates` and with the
-    sweeps already counted."""
-    counted = []
-    for job_id, returns in stored:
-        shared = dates.intersection(returns.index)
-        if len(shared) >= min_days:
+    sweeps already counted, unless its request repeats this sweep's or a counted one's."""
+    counted, requests = [], [json.loads(request)]
+    for job_id, text, returns in stored:
+        shared, asked = dates.intersection(returns.index), json.loads(text)
+        if asked not in requests and len(shared) >= min_days:
             dates = shared
             counted.append((job_id, returns))
+            requests.append(asked)
     return counted
 
 
 @dataclass(frozen=True)
 class SweepJob:
     id: str
+    request: str  # as stored, to tell a repeated request (D048)
     strategy: str
     grid: Grid
     data: MarketData
@@ -270,7 +275,7 @@ class Runner:
             settings = Settings()
             traded = symbols(job.strategy, trials.params, "ticker")
             earlier = same_data(
-                trials.returns.index, store.stored_returns(traded), settings.min_days
+                trials.returns.index, job.request, store.stored_returns(traded), settings.min_days
             )
             report = build_report(trials, job.data, job.benchmark, settings, earlier)
             directory = store.directory(job.id)
