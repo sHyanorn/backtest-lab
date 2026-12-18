@@ -1,3 +1,38 @@
 # Changelog
 
 All notable changes to this project are listed here, in the form of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). Each line names its commits.
+
+## [0.2.0] - 2026-12-18
+
+Changes since 0.1.0.
+
+### Added
+
+- Cash at the 3-month Treasury rate of each day: `MarketData.with_cash_rate` and the `cash_rate` of a backtest or sweep request take a daily rate or `"DGS3MO"`, with which each night earns the newest yield published by its close; `Prices.cash_rate` also takes one rate per price date (0fe1b75; D052)
+- A release page for each version tag, with this file's section as its notes and the wheel and source archive attached (e506351)
+
+### Changed
+
+- `trials.json` and reports record the cash rate, reports have `schema_version` 1.2 and the dashboard states what cash earned; files written before record no rate and read as 0. A report refuses data whose cash rate differs from its trials', and a sweep's report counts earlier sweeps that differ only in the rate as other trials (0fe1b75; D052)
+
+### Fixed
+
+- `run_grid` runs a strategy class that worker processes cannot load, such as one defined in a notebook or with `python -c`, in the calling process and warns that it does; 0.1.0 stopped with BrokenProcessPool unless `processes=1` was passed (af377f4; D053)
+
+## [0.1.0] - 2026-12-18
+
+The first release.
+
+### Added
+
+- Daily prices from Yahoo Finance and macro series from FRED in a local Parquet cache queried with DuckDB, updated incrementally; each macro value is dated by when it was published, and every update runs quality checks, warns about stale opens and reports each source that failed (5c3711e, ddd8bc1, 1818675, f30065a, 3b3f9c3, 9f61e90, 41f703d, 6008e72; D010, D011)
+- `backtest_lab.data.update --csv FILE`, which imports prices of your own with the same checks (9497b06; D050), and `backtest_lab.data.french`, which fetches the daily Fama/French factors (de3e550)
+- A vectorized engine with performance metrics: a signal at a close fills at the next open, fees and slippage are on by default, a market known only by its returns fills at the next close, capital outside positions can earn a daily rate, and tests catch look-ahead (a371aa4, 3023558, 776ca6c, 349ad00, e1cdbc2, 6e4dc3e, abcb62c, 116c779; D013, D014, D044, D051)
+- Five example strategies: moving-average crossover, time-series momentum, mean reversion, rate rotation and a random-signal control (4877c36, e180a75; D027)
+- A grid search in worker processes that stores the daily returns of every trial and can be cancelled, with categorical axes such as a seed; it takes a registered name or a strategy class of your own (6b2a74c, 3853e70, 320c07b, 8bf2909; D019, D023, D049)
+- Eight overfitting checks of the selected setting: a holdout split, walk-forward analysis, purged and embargoed cross-validation, PBO by CSCV, the probabilistic and deflated Sharpe ratios, the minimum backtest length and parameter sensitivity (ab4d9a7, 4462036, 8f3e020, c4dfa2d, 6884500)
+- The credibility report, with a JSON schema, verdicts on thresholds fixed in advance, two estimates of the independent trials and no PBO or DSR verdict below ten of them (a858528, d04f7a6, dcc779b, 0f4c60a; D022, D028, D041, D042)
+- White's Reality Check, Hansen's SPA and StepM, which test settings against a benchmark (d573f2c)
+- A local FastAPI service that lists the strategies, runs a backtest and runs sweeps in the background with progress and a report; a sweep's report counts the trials of earlier sweeps on the same data, and a second server on the same data directory refuses to start (2d1d93c, c2b53cd, 1d313fd, d080181, a34bad1, f95484e, 6a1fc13; D017, D040, D047, D048)
+- A React dashboard of the reports with equity, drawdown, the sensitivity heatmap, each check and the post hoc analysis, published on GitHub Pages, and a Custom sweep view that runs against the local API (7bfd696, cd0de0a, c08d109, af8b0d1, c3f2ddb, dc241d9, 8e44f6d; D030, D031, D034)
+- The registered results: three searches on SPY fixed before any strategy was run on real data, with their post hoc analysis and a notebook that recomputes their figures, and the tests against buy and hold on samples the grids never saw (c3118dc, 55ff6ff, b145e73, 6412b72, 02071f5, 194b269, 7e91cde; D021, D029, D043)

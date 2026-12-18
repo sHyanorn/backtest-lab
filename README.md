@@ -53,7 +53,7 @@ The tests against buy and hold were registered in [D043](docs/DECISIONS.md#d043-
 Needs Python 3.14 or later.
 
 ```bash
-pip install "git+https://github.com/sHyanorn/backtest-lab@v0.1.0"
+pip install "git+https://github.com/sHyanorn/backtest-lab@v0.2.0"
 ```
 
 The package holds the data pipeline, the engine and the search with its checks, and the API; the dashboard and the registered results are in the repository. The commands below, run from a clone, are for development and the dashboard.
