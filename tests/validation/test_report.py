@@ -393,6 +393,36 @@ def test_report_states_the_minimum_sample() -> None:
         build_report(trials, data, "SPY")
 
 
+def test_earlier_trials_join_pbo_the_sharpe_variance_and_n_hat() -> None:
+    # METHODS Section 5: on the dates all trials share (D048)
+    trials, data, alone = _ma_case()
+    grid = Grid.of({"seed": list(range(6))}, {"ticker": "SPY", "hold": 5})
+    earlier = run_grid("random_signal", grid, data, processes=1).returns.iloc[300:]
+    report = build_report(trials, data, "SPY", SETTINGS, [("a", earlier)])
+    x = pd.concat([trials.returns, earlier], axis=1, join="inner").to_numpy()
+    n = x.shape[1]
+    dsr, pbo = report.checks.deflated_sharpe.metrics, report.checks.pbo
+    assert (dsr.n_trials, len(x)) == (18 + 6, len(earlier))
+    assert dsr.sharpe_variance == float(np.var(ranking_daily_sharpe(x), ddof=1))
+    assert dsr.n_effective_correlation == effective_trials(average_correlation(x), n)
+    assert dsr.n_effective_eigenvalue == effective_trials(mean_squared_correlation(x), n)
+    assert pbo.metrics.pbo == cscv(x, SETTINGS.blocks).pbo
+    own = alone.checks
+    assert dsr.sharpe_variance != own.deflated_sharpe.metrics.sharpe_variance
+    assert dsr.n_effective_correlation != own.deflated_sharpe.metrics.n_effective_correlation
+    assert pbo.metrics.pbo != own.pbo.metrics.pbo
+    assert "The 24 settings include 6 from earlier sweeps on the same data (sweep a: 6)" in (
+        pbo.summary
+    )
+
+
+def test_earlier_trials_must_share_enough_days() -> None:
+    trials, data, _ = _ma_case()
+    earlier = trials.returns.iloc[-700:]
+    with pytest.raises(ValueError, match="share 700 days with those of earlier sweeps"):
+        build_report(trials, data, "SPY", SETTINGS, [("a", earlier)])
+
+
 def test_benchmark_takes_no_part_in_the_verdicts() -> None:
     data = synthetic_market(n=2000, tickers=("SPY", "IEF"), seed=5, drift=(0.0003, 0.0))
     grid = Grid.of({"fast": [5, 10], "slow": [40, 60]}, {"ticker": "SPY"})

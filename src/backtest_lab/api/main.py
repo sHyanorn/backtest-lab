@@ -132,7 +132,6 @@ def _prepare(body: SweepRequest, market: Market, job_id: str | None = None) -> S
         )
     return SweepJob(
         id=job_id or uuid.uuid4().hex,
-        request=body.model_dump_json(),
         strategy=body.strategy,
         grid=grid,
         data=data,
@@ -253,7 +252,9 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
     def create_sweep(body: SweepRequest, request: Request) -> SweepCreated:
         job = _prepare(body, _market(request))
         store: JobStore = request.app.state.store
-        if not store.enqueue(job.id, job.strategy, job.request, len(job.grid), MAX_QUEUED):
+        if not store.enqueue(
+            job.id, job.strategy, body.model_dump_json(), len(job.grid), MAX_QUEUED
+        ):
             raise HTTPException(429, f"{MAX_QUEUED} sweeps are already waiting; try again later")
         request.app.state.runner.submit(job)
         return SweepCreated(id=job.id)

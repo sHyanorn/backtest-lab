@@ -247,6 +247,11 @@ def build_report(
     shared, tried = frame, x
     if earlier:
         shared = pd.concat([frame, *(r for _, r in earlier)], axis=1, join="inner")
+        if len(shared) < settings.min_days:
+            raise ValueError(
+                f"the trials share {len(shared)} days with those of earlier sweeps; these "
+                f"settings need at least {settings.min_days}"
+            )
         tried = shared.to_numpy(dtype=np.float64)
     n_tried = tried.shape[1]
     moments = sharpe_moments(chosen)
@@ -254,6 +259,7 @@ def build_report(
     rho, rho_squared = average_correlation(tried), mean_squared_correlation(tried)
     # A trial that never trades adds no independent trial to the floor's count.
     live = varying(tried).shape[1]
+    counted = _counted(earlier, shared)
     counts = _TrialCounts(
         n_tried,
         by_correlation=effective_trials(rho, n_tried),
@@ -265,10 +271,8 @@ def build_report(
         holdout=_holdout_check(trials, settings),
         walk_forward=_walk_forward_check(trials, data, settings),
         purged_cv=_purged_cv_check(trials, settings),
-        pbo=_pbo_check(tried, settings, counts),
-        deflated_sharpe=_dsr_check(
-            moments, daily_sharpe_variance, counts, rho, _counted(earlier, shared)
-        ),
+        pbo=_pbo_check(tried, settings, counts, counted),
+        deflated_sharpe=_dsr_check(moments, daily_sharpe_variance, counts, rho, counted),
         track_record=_track_record_check(moments, years, settings.alpha),
         min_backtest_length=_min_backtest_check(
             counts.used, annualize(moments.daily_sharpe), years
@@ -457,7 +461,9 @@ def _counted(earlier: Sequence[tuple[str, pd.DataFrame]], shared: pd.DataFrame) 
     )
 
 
-def _pbo_check(x: npt.NDArray[np.float64], s: Settings, trials: _TrialCounts) -> rs.PBOCheck:
+def _pbo_check(
+    x: npt.NDArray[np.float64], s: Settings, trials: _TrialCounts, counted: str
+) -> rs.PBOCheck:
     result = cscv(x, s.blocks)
     counts, edges = logit_histogram(result.logits, result.n_trials)
     combos = n_combinations(s.blocks)
@@ -470,7 +476,7 @@ def _pbo_check(x: npt.NDArray[np.float64], s: Settings, trials: _TrialCounts) ->
     return rs.PBOCheck(
         title="Probability of backtest overfitting",
         verdict=verdict,
-        summary=summary,
+        summary=summary + counted,
         metrics=rs.PBOMetrics(
             pbo=result.pbo,
             n_combinations=combos,

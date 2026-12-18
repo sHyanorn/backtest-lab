@@ -16,7 +16,7 @@ from backtest_lab.api import jobs, main
 from backtest_lab.api.jobs import STOPPED, TRIALS_DIR, JobStore, same_data
 from backtest_lab.api.main import create_app
 from backtest_lab.data.store import connect, load_prices, macro_series, write_parquet_atomic
-from backtest_lab.engine.backtest import Prices
+from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.report import Settings, build_report
 from backtest_lab.validation.search import Grid, Trials, run_grid
@@ -111,45 +111,50 @@ def test_a_report_does_not_count_sweeps_on_other_data(tmp_path: Path) -> None:
             assert status["status"] == "done", status
             return str(status["id"])
 
-        run(SWEEP | {"end": day[1650]})  # ends before the last sweep's dates start
+        other = SWEEP | {"axes": {"fast": [8, 15], "slow": [60, 80]}}
+        run(other | {"end": day[1650]})  # ends before the last sweep's dates start
         run(SWEEP | {"fixed": {"ticker": "IEF"}})
-        run(SWEEP | {"start": day[900], "end": day[2600]})  # too few days in common
+        run(other | {"start": day[900], "end": day[2600]})  # too few days in common
         last = run(SWEEP | {"start": day[1700]})
         dsr = client.get(f"/api/sweeps/{last}/report").json()["checks"]["deflated_sharpe"]
     assert dsr["metrics"]["n_trials"] == 4
     assert "earlier sweeps" not in dsr["summary"]
 
 
-def test_a_repeated_request_counts_its_trials_once(tmp_path: Path) -> None:
-    write_cache(tmp_path)
-    other = SWEEP | {"axes": {"fast": [8, 15, 20], "slow": [60, 80]}}
+def test_each_configuration_counts_once_across_sweeps(tmp_path: Path) -> None:
+    write_cache(tmp_path, n=3400)
+    day = pd.bdate_range("2010-01-04", periods=3400).date.astype(str)
+    superset = SWEEP | {"axes": {"fast": [5, 10, 20], "slow": [50, 100]}}
+    reordered = SWEEP | {"axes": {"slow": [50, 100], "fast": [5, 10]}}
+    sweeps = [
+        SWEEP,
+        SWEEP | {"start": day[300]},  # the same configurations on fewer days
+        superset,  # adds the two with fast 20
+        SWEEP | {"benchmark": "IEF"},
+        SWEEP | {"benchmark": "SPY"},  # the default, given
+        reordered,  # equal in value, different as text
+    ]
     with local_client(create_app(tmp_path, processes=1)) as client:
-
-        def run(sweep: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        counts = []
+        for sweep in sweeps:
             status = wait(client, client.post("/api/sweeps", json=sweep).json()["id"])
             assert status["status"] == "done", status
             report = client.get(f"/api/sweeps/{status['id']}/report").json()
-            return str(status["id"]), report["checks"]["deflated_sharpe"]
-
-        first, _ = run(SWEEP)
-        _, again = run(SWEEP)
-        _, last = run(other)
-    assert again["metrics"]["n_trials"] == 4
-    assert "earlier sweeps" not in again["summary"]
-    assert last["metrics"]["n_trials"] == 4 + 6
-    assert f"earlier sweeps on the same data (sweep {first}: 4)" in last["summary"]
+            counts.append(report["checks"]["deflated_sharpe"]["metrics"]["n_trials"])
+    assert counts == [4, 4, 6, 6, 6, 6]
 
 
 def test_earlier_sweeps_count_oldest_first_while_all_trials_share_enough_days() -> None:
     days = pd.bdate_range("2010-01-04", periods=3000)
 
-    def sweep(job_id: str, first: int, end: int) -> tuple[str, str, pd.DataFrame]:
+    def trials(fast: int, first: int, end: int) -> Trials:
         returns = pd.DataFrame(0.0, index=days[first:end], columns=pd.RangeIndex(2))
-        return job_id, json.dumps({"start": first, "end": end}), returns
+        grid = Grid.of({"slow": [50, 100]}, {"fast": fast, "ticker": "SPY", "allow_short": False})
+        return Trials("ma_crossover", grid, Costs(), returns, (days[first],) * 2)
 
-    stored = [sweep("a", 0, 2000), sweep("b", 1000, 3000), sweep("c", 0, 1600)]
+    stored = [("a", trials(5, 0, 2000)), ("b", trials(6, 1000, 3000)), ("c", trials(7, 0, 1600))]
     # b shares 1,000 days with the trials of this sweep and of a
-    assert [i for i, _ in same_data(days, "{}", stored, 1512)] == ["a", "c"]
+    assert [i for i, _ in same_data(trials(4, 0, 3000), stored, 1512)] == ["a", "c"]
 
 
 def test_report_states_default_parameters(client: TestClient) -> None:
@@ -361,7 +366,7 @@ def test_restart_keeps_finished_sweeps_fails_the_interrupted_one_and_runs_the_qu
         assert interrupted["status"] == "failed"
         assert "restarted" in interrupted["error"]
         assert wait(client, waiting)["status"] == "done"
-        # It repeats the finished sweep's request, so that sweep is not counted (D048).
+        # Its configurations are the finished sweep's, so that sweep adds none (D048).
         assert client.get(f"/api/sweeps/{waiting}/report").content == direct_report(
             tmp_path, GRID, "ma_crossover", "SPY"
         )

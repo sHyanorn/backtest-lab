@@ -17,11 +17,11 @@ from typing import Any
 
 import pandas as pd
 
-from backtest_lab.api.params import symbols
+from backtest_lab.api.params import specs, symbols
 from backtest_lab.engine.backtest import Costs
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.report import Settings, build_report
-from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Trials, run_grid
+from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Param, Trials, run_grid
 
 if sys.platform == "win32":
     import msvcrt
@@ -167,12 +167,12 @@ class JobStore:
             (_now(), trial, json.dumps(params), verdict, job_id),
         )
 
-    def stored_returns(self, tickers: set[str]) -> Iterator[tuple[str, str, pd.DataFrame]]:
-        """Id, request and trial returns of every finished sweep that traded one of
-        `tickers`, oldest first, skipping those whose results were deleted."""
+    def stored_trials(self, tickers: set[str]) -> Iterator[tuple[str, Trials]]:
+        """Id and trials of every finished sweep that traded one of `tickers`, oldest first,
+        skipping those whose results were deleted."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, request FROM jobs WHERE status = 'done' ORDER BY rowid"
+                "SELECT id FROM jobs WHERE status = 'done' ORDER BY rowid"
             ).fetchall()
         for row in rows:
             directory = self.directory(row["id"]) / TRIALS_DIR
@@ -180,7 +180,7 @@ class JobStore:
                 continue
             meta = json.loads((directory / META_FILE).read_text(encoding="utf-8"))
             if tickers & symbols(meta["strategy"], Grid.from_json(meta["grid"]).params(), "ticker"):
-                yield row["id"], row["request"], Trials.load(directory).returns
+                yield row["id"], Trials.load(directory)
 
     def failed(self, job_id: str, error: str) -> None:
         self._write(
@@ -193,29 +193,40 @@ class JobStore:
             self._db.close()
 
 
+type Configuration = tuple[str, tuple[tuple[str, Param], ...], Costs]
+
+
+def _configurations(trials: Trials) -> list[Configuration]:
+    """Each trial's strategy, parameters with defaults filled, and costs."""
+    spec = specs(trials.strategy)
+    return [
+        (trials.strategy, tuple((s.name, p.get(s.name, s.default)) for s in spec), trials.costs)
+        for p in trials.params
+    ]
+
+
 def same_data(
-    dates: pd.Index,
-    request: str,
-    stored: Iterable[tuple[str, str, pd.DataFrame]],
-    min_days: int,
+    trials: Trials, stored: Iterable[tuple[str, Trials]], min_days: int
 ) -> list[tuple[str, pd.DataFrame]]:
-    """The earlier sweeps a report counts (METHODS.md Section 5), taken oldest first: each
-    whose trials share at least `min_days` dates with this sweep's `dates` and with the
-    sweeps already counted, unless its request repeats this sweep's or a counted one's."""
-    counted, requests = [], [json.loads(request)]
-    for job_id, text, returns in stored:
-        shared, asked = dates.intersection(returns.index), json.loads(text)
-        if asked not in requests and len(shared) >= min_days:
+    """The trials of earlier sweeps a report counts (METHODS.md Section 5), taken oldest
+    first: those of each sweep whose configurations are not counted yet, when its trials
+    share at least `min_days` dates with this sweep's and with those already counted."""
+    seen, dates = set(_configurations(trials)), trials.returns.index
+    counted: list[tuple[str, pd.DataFrame]] = []
+    for job_id, earlier in stored:
+        keys = _configurations(earlier)
+        new = [i for i, key in enumerate(keys) if key not in seen]
+        shared = dates.intersection(earlier.returns.index)
+        if new and len(shared) >= min_days:
             dates = shared
-            counted.append((job_id, returns))
-            requests.append(asked)
+            counted.append((job_id, earlier.returns.iloc[:, new]))
+            seen.update(keys[i] for i in new)
     return counted
 
 
 @dataclass(frozen=True)
 class SweepJob:
     id: str
-    request: str  # as stored, to tell a repeated request (D048)
     strategy: str
     grid: Grid
     data: MarketData
@@ -274,9 +285,7 @@ class Runner:
             )
             settings = Settings()
             traded = symbols(job.strategy, trials.params, "ticker")
-            earlier = same_data(
-                trials.returns.index, job.request, store.stored_returns(traded), settings.min_days
-            )
+            earlier = same_data(trials, store.stored_trials(traded), settings.min_days)
             report = build_report(trials, job.data, job.benchmark, settings, earlier)
             directory = store.directory(job.id)
             trials.save(directory / TRIALS_DIR)
