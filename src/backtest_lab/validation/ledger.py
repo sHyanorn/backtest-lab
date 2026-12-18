@@ -2,131 +2,215 @@
 (METHODS.md Section 5, D048, D055)."""
 
 import dataclasses
-import hashlib
-import inspect
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from backtest_lab.engine.backtest import Costs
-from backtest_lab.strategies import STRATEGIES, StrategyRef, strategy_name
-from backtest_lab.validation.search import Param, Trials
+from backtest_lab.strategies import STRATEGIES, StrategyRef
+from backtest_lab.validation.search import Grid, Param, Params, Trials
 
 INDEX_FILE = "sweeps.jsonl"
+_REGISTERED = {cls: name for name, cls in STRATEGIES.items()}
 
-type Configuration = tuple[str, object, tuple[tuple[str, Param], ...], Costs, float | str]
+type Configuration = tuple[str, tuple[tuple[str, Param], ...], Costs, float | str]
+
+
+def identity(strategy: StrategyRef) -> str:
+    """A registered strategy's registry name, given by name or by class, or the
+    qualified name of a class outside the registry."""
+    if isinstance(strategy, str):
+        return strategy
+    return _REGISTERED.get(strategy, strategy.__qualname__)
+
+
+def full_params(strategy: StrategyRef, params: Params) -> Params:
+    """`params` with the strategy's defaults filled in, as the API does; a name outside
+    the registry, as stored trials of a class have, is taken as complete."""
+    cls = STRATEGIES.get(strategy) if isinstance(strategy, str) else strategy
+    if cls is None:
+        return dict(params)
+    assert dataclasses.is_dataclass(cls)
+    fields = dataclasses.fields(cls)
+    defaults = {f.name: f.default for f in fields if f.default is not dataclasses.MISSING}
+    return defaults | params
+
+
+def configurations(
+    strategy: StrategyRef, grid: Grid, costs: Costs, cash_rate: float | str
+) -> list[Configuration]:
+    """Each trial's strategy, full parameters, costs and cash rate."""
+    name = identity(strategy)
+    return [
+        (name, tuple(sorted(full_params(strategy, p).items())), costs, cash_rate)
+        for p in grid.params()
+    ]
+
+
+def _full_grid(strategy: StrategyRef, grid: Grid) -> Grid:
+    """`grid` with every parameter that is not an axis fixed, defaults included."""
+    fixed = full_params(strategy, dict(grid.fixed))
+    return dataclasses.replace(
+        grid, fixed=tuple((k, v) for k, v in fixed.items() if k not in grid.names)
+    )
 
 
 @dataclass(frozen=True)
 class Sweep:
-    """A sweep a ledger holds: its trials, or None once its results were deleted."""
+    """A sweep a ledger holds: its trials' configurations, the dates of its sample or
+    bounds that contain them, and its returns, or None once its results were deleted."""
 
     id: str
-    n_trials: int
-    trials: Trials | None
-    # "" for a registered strategy, the hash of a class's source, or, when the source could
-    # not be read, a new object that equals no other code, so the sweep matches no other
-    code: object = ""
+    configurations: list[Configuration]
+    first: pd.Timestamp | None
+    last: pd.Timestamp | None
+    returns: pd.DataFrame | None
 
 
 @dataclass(frozen=True)
 class OtherSweeps:
-    """What a report counts besides its own trials: the trial returns of the other sweeps
-    on the same data, and the id and number of trials of each whose results were deleted."""
+    """What a report counts besides its own trials, and what it does not:
+
+    - `counted`: the id and trial returns of each other sweep on the same data
+    - `short`: the id, new trials and shared days of each sweep that shares too few days
+    - `deleted`: the id and the trials not otherwise counted of each sweep whose results
+      were deleted, when its dates overlap enough to have counted
+    """
 
     counted: tuple[tuple[str, pd.DataFrame], ...] = ()
+    short: tuple[tuple[str, int, int], ...] = ()
     deleted: tuple[tuple[str, int], ...] = ()
 
 
-def configurations(trials: Trials, code: object = "") -> list[Configuration]:
-    """Each trial's strategy, code, parameters, costs and cash rate. A registered
-    strategy's parameters have their defaults filled in; a class's are as given."""
-    name = strategy_name(trials.strategy)
-    cls = STRATEGIES.get(name) if code == "" else None
-    if cls is None:
-        given = [tuple(sorted(p.items())) for p in trials.params]
-    else:
-        assert dataclasses.is_dataclass(cls)
-        fields = dataclasses.fields(cls)
-        given = [tuple((f.name, p.get(f.name, f.default)) for f in fields) for p in trials.params]
-    return [(name, code, p, trials.costs, trials.cash_rate) for p in given]
+def _repeats(column: pd.Series, earlier: Iterable[pd.Series]) -> bool:
+    """Whether `column` has the bit-identical returns of an earlier trial on the dates
+    they share."""
+    for other in earlier:
+        dates = column.index.intersection(other.index)
+        if len(dates) and np.array_equal(column.loc[dates], other.loc[dates]):
+            return True
+    return False
 
 
-def same_data(trials: Trials, code: object, sweeps: Iterable[Sweep], min_days: int) -> OtherSweeps:
-    """The other sweeps a report on `trials` counts, taken in order: those whose
-    configurations are not counted yet, when their trials share at least `min_days` dates
-    with this sweep's and with those already counted, and those whose results are gone."""
-    seen, dates = set(configurations(trials, code)), trials.returns.index
+def same_data(
+    own: list[Configuration], returns: pd.DataFrame, sweeps: Iterable[Sweep], min_days: int
+) -> OtherSweeps:
+    """The other sweeps a report on trials with configurations `own` and `returns` counts,
+    taken in order. A trial is one already counted when its configuration is the same and
+    its returns are bit-identical on the dates they share; any other trial is new. A sweep
+    with new trials counts when its trials share at least `min_days` dates with these and
+    with those already counted."""
+    seen: dict[Configuration, list[pd.Series]] = {}
+    for i, key in enumerate(own):
+        seen.setdefault(key, []).append(returns[i])
+    dates = returns.index
     counted: list[tuple[str, pd.DataFrame]] = []
+    short: list[tuple[str, int, int]] = []
     deleted: list[tuple[str, int]] = []
     for sweep in sweeps:
-        if sweep.trials is None:
-            deleted.append((sweep.id, sweep.n_trials))
+        if sweep.returns is None:
+            unseen = sum(key not in seen for key in sweep.configurations)
+            lo, hi = sweep.first or dates[0], sweep.last or dates[-1]
+            if unseen and ((dates >= lo) & (dates <= hi)).sum() >= min_days:
+                deleted.append((sweep.id, unseen))
             continue
-        keys = configurations(sweep.trials, sweep.code)
-        new = [i for i, key in enumerate(keys) if key not in seen]
-        shared = dates.intersection(sweep.trials.returns.index)
+        keys, other = sweep.configurations, sweep.returns
+        new = [i for i, key in enumerate(keys) if not _repeats(other[i], seen.get(key, ()))]
+        shared = dates.intersection(other.index)
         if new and len(shared) >= min_days:
             dates = shared
-            counted.append((sweep.id, sweep.trials.returns.iloc[:, new]))
-            seen.update(keys[i] for i in new)
-    return OtherSweeps(tuple(counted), tuple(deleted))
-
-
-def _code(strategy: StrategyRef) -> str | None:
-    """The code of a strategy (Sweep.code), or None when a class's source cannot be read,
-    as for a class defined in a notebook."""
-    if isinstance(strategy, str):
-        return ""
-    try:
-        source = inspect.getsource(strategy)
-    except (OSError, TypeError):
-        return None
-    return hashlib.sha256(source.encode()).hexdigest()
+            counted.append((sweep.id, other.iloc[:, new]))
+            for i in new:
+                seen.setdefault(keys[i], []).append(other[i])
+        elif new and len(shared):
+            short.append((sweep.id, len(new), len(shared)))
+    return OtherSweeps(tuple(counted), tuple(short), tuple(deleted))
 
 
 @dataclass(frozen=True)
 class Ledger:
     """The sweeps of one study in a directory: each sweep's trials in `<id>/`, as
-    `Trials.save` writes them, and one line per sweep in `sweeps.jsonl`, which stays when
-    the sweep's directory is deleted. A report on trials recorded here counts every other
-    sweep it holds (D055)."""
+    `Trials.save` writes them, and one line per sweep in `sweeps.jsonl` with its
+    configuration and dates, which stays when the sweep's directory is deleted. A report
+    on trials recorded here counts every other sweep it holds (D055)."""
 
     root: Path
 
+    def check(self) -> None:
+        """Read the index, so that a grid does not run before a ledger it cannot be
+        recorded in fails."""
+        self._index()
+
     def record(self, trials: Trials) -> str:
-        """Save `trials` as the next sweep and return its id."""
-        sweep = str(len(self._index()) + 1)
-        (self.root / sweep).mkdir(parents=True)
+        """Save `trials` as a new sweep and return its id: the first number after the
+        sweeps recorded whose directory no other process has taken."""
+        n = len(self._index())
+        while True:
+            n += 1
+            try:
+                (self.root / str(n)).mkdir(parents=True)
+                break
+            except FileExistsError:
+                continue
+        sweep = str(n)
         trials.save(self.root / sweep)
-        line = {"id": sweep, "n_trials": len(trials.grid), "code": _code(trials.strategy)}
+        line = {
+            "id": sweep,
+            "strategy": identity(trials.strategy),
+            "grid": _full_grid(trials.strategy, trials.grid).to_json(),
+            "costs": dataclasses.asdict(trials.costs),
+            "cash_rate": trials.cash_rate,
+            "start": f"{trials.returns.index[0]:%Y-%m-%d}",
+            "end": f"{trials.returns.index[-1]:%Y-%m-%d}",
+        }
         with (self.root / INDEX_FILE).open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(line) + "\n")
         return sweep
+
+    def load(self, sweep: str) -> Trials:
+        """The trials of a recorded sweep, set so that a report on them counts the other
+        sweeps here and not this one twice."""
+        return dataclasses.replace(Trials.load(self.root / sweep), ledger=self, sweep=sweep)
 
     def others(self, trials: Trials, min_days: int) -> OtherSweeps:
         """The other sweeps a report on `trials`, recorded here, counts, oldest first."""
         sweeps = {s.id: s for s in self._index()}
         own = sweeps.pop(trials.sweep, None)
-        # Without its line, as when the ledger was deleted, the trials match no other sweep.
-        code = object() if own is None else own.code
-        return same_data(trials, code, map(self._load, sweeps.values()), min_days)
+        if own is None:  # its line is gone, as when the ledger was deleted
+            keys = configurations(trials.strategy, trials.grid, trials.costs, trials.cash_rate)
+        else:
+            keys = own.configurations
+        return same_data(keys, trials.returns, map(self._load, sweeps.values()), min_days)
 
     def _index(self) -> list[Sweep]:
-        """Every sweep recorded, oldest first, without its trials."""
+        """Every sweep recorded, oldest first, without its returns. A line that cannot be
+        read raises an error that names the file and the line."""
         path = self.root / INDEX_FILE
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        if not path.exists():
+            return []
         sweeps = []
-        for line in map(json.loads, lines):
-            code = object() if line["code"] is None else line["code"]
-            sweeps.append(Sweep(line["id"], line["n_trials"], None, code))
+        for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            try:
+                sweeps.append(_sweep(json.loads(text)))
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ValueError(f"{path}, line {number}: {exc}") from None
         return sweeps
 
     def _load(self, sweep: Sweep) -> Sweep:
         directory = self.root / sweep.id
         if not directory.exists():
             return sweep
-        return dataclasses.replace(sweep, trials=Trials.load(directory))
+        return dataclasses.replace(sweep, returns=Trials.load(directory).returns)
+
+
+def _sweep(line: Mapping[str, Any]) -> Sweep:
+    """A sweep as its line in the index describes it."""
+    grid = Grid.from_json(line["grid"])
+    keys = configurations(line["strategy"], grid, Costs(**line["costs"]), line["cash_rate"])
+    first, last = pd.Timestamp(line["start"]), pd.Timestamp(line["end"])
+    return Sweep(str(line["id"]), keys, first, last, None)

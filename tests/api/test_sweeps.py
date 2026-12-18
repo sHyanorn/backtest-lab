@@ -19,7 +19,13 @@ from backtest_lab.api.main import create_app
 from backtest_lab.data.store import connect, load_prices, macro_series, write_parquet_atomic
 from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.strategies import MarketData
-from backtest_lab.validation.ledger import OtherSweeps, Sweep, same_data
+from backtest_lab.validation.ledger import (
+    Configuration,
+    OtherSweeps,
+    Sweep,
+    configurations,
+    same_data,
+)
 from backtest_lab.validation.report import Settings, build_report
 from backtest_lab.validation.search import Grid, Trials, run_grid
 from tests.api.conftest import N_DAYS, local_client, write_cache
@@ -128,8 +134,8 @@ def test_a_report_names_the_earlier_sweeps_whose_results_were_deleted(tmp_path: 
         dsr = client.get(f"/api/sweeps/{second['id']}/report").json()["checks"]["deflated_sharpe"]
         assert dsr["metrics"]["n_trials"] == 6
         assert dsr["summary"].endswith(
-            " The count leaves out 1 other sweep with 4 settings, since its results were deleted "
-            f"(sweep {first['id']}: 4)."
+            " The 6 settings are this sweep's alone. The count may leave out up to 4 settings of "
+            f"1 other sweep whose results were deleted (sweep {first['id']}: 4)."
         )
         gone = client.get(f"/api/sweeps/{first['id']}/report")
         assert (gone.status_code, gone.json()["detail"]) == (
@@ -149,13 +155,18 @@ def test_a_report_does_not_count_sweeps_on_other_data(tmp_path: Path) -> None:
             return str(status["id"])
 
         other = SWEEP | {"axes": {"fast": [8, 15], "slow": [60, 80]}}
-        run(other | {"end": day[1650]})  # ends before the last sweep's dates start
+        before = run(other | {"end": day[1650]})  # ends before the last sweep's dates start
         run(SWEEP | {"fixed": {"ticker": "IEF"}})
-        run(other | {"start": day[900], "end": day[2600]})  # too few days in common
+        short = run(other | {"start": day[900], "end": day[2600]})  # too few days in common
+        # Results deleted on dates the last sweep does not share are not missed.
+        shutil.rmtree(tmp_path / "jobs" / before)
         last = run(SWEEP | {"start": day[1700]})
         dsr = client.get(f"/api/sweeps/{last}/report").json()["checks"]["deflated_sharpe"]
     assert dsr["metrics"]["n_trials"] == 4
-    assert dsr["summary"].endswith(" no other sweep on the same data adds any.")
+    assert dsr["summary"].endswith(
+        " The 4 settings are this sweep's alone. It does not count 1 other sweep that shares "
+        f"fewer than the 1,512 days a report needs (sweep {short}: 4 settings, 801 days)."
+    )
 
 
 def test_each_configuration_counts_once_across_sweeps(tmp_path: Path) -> None:
@@ -234,10 +245,16 @@ def test_earlier_sweeps_count_oldest_first_while_all_trials_share_enough_days() 
         grid = Grid.of({"slow": [50, 100]}, {"fast": fast, "ticker": "SPY", "allow_short": False})
         return Trials("ma_crossover", grid, Costs(), returns, (days[first],) * 2)
 
+    def keys(t: Trials) -> list[Configuration]:
+        return configurations(t.strategy, t.grid, t.costs, t.cash_rate)
+
     stored = [("a", trials(5, 0, 2000)), ("b", trials(6, 1000, 3000)), ("c", trials(7, 0, 1600))]
+    own = trials(4, 0, 3000)
+    sweeps = [Sweep(i, keys(t), None, None, t.returns) for i, t in stored]
+    others = same_data(keys(own), own.returns, sweeps, 1512)
+    assert [i for i, _ in others.counted] == ["a", "c"]
     # b shares 1,000 days with the trials of this sweep and of a
-    sweeps = [Sweep(i, 2, t) for i, t in stored]
-    assert [i for i, _ in same_data(trials(4, 0, 3000), "", sweeps, 1512).counted] == ["a", "c"]
+    assert others.short == (("b", 2, 1000),)
 
 
 def test_report_states_default_parameters(client: TestClient) -> None:

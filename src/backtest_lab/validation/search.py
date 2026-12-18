@@ -323,6 +323,8 @@ def run_grid(
     params = grid.params()
     for p in params:  # fail on an invalid combination before any work
         cls(**p)
+    if ledger is not None:
+        ledger.check()
     workers = min(processes or process_cpu_count() or 1, len(params))
     jobs = [(strategy, p) for p in params]
 

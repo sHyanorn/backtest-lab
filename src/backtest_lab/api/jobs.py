@@ -15,10 +15,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
 from backtest_lab.api.params import symbols
+from backtest_lab.api.schemas import SweepRequest
 from backtest_lab.engine.backtest import Costs
 from backtest_lab.strategies import MarketData
-from backtest_lab.validation.ledger import Sweep, same_data
+from backtest_lab.validation.ledger import Sweep, configurations, same_data
 from backtest_lab.validation.report import Settings, build_report
 from backtest_lab.validation.search import Grid, GridCancelled, Trials, run_grid
 
@@ -169,20 +172,22 @@ class JobStore:
     def stored_trials(self, tickers: set[str]) -> Iterator[Sweep]:
         """Every finished sweep that traded one of `tickers`, oldest first. The rows stay
         when results are deleted, so a sweep whose directory is gone comes without its
-        trials (D055)."""
+        returns, with the dates its request bounds (D055)."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, strategy, request, n_trials FROM jobs WHERE status = 'done' "
-                "ORDER BY rowid"
+                "SELECT id, request FROM jobs WHERE status = 'done' ORDER BY rowid"
             ).fetchall()
         for row in rows:
-            request = json.loads(row["request"])
-            grid = Grid.of(request["axes"], request["fixed"], request["categorical"])
-            if not tickers & symbols(row["strategy"], grid.params(), "ticker"):
+            body = SweepRequest.model_validate_json(row["request"])
+            grid = Grid.of(body.axes, body.fixed, body.categorical)
+            if not tickers & symbols(body.strategy, grid.params(), "ticker"):
                 continue
+            costs = Costs(body.costs.fee_bps, body.costs.slippage_bps)
+            keys = configurations(body.strategy, grid, costs, body.cash_rate)
             directory = self.directory(row["id"]) / TRIALS_DIR
-            trials = Trials.load(directory) if directory.exists() else None
-            yield Sweep(row["id"], row["n_trials"], trials)
+            returns = Trials.load(directory).returns if directory.exists() else None
+            first, last = (None if d is None else pd.Timestamp(d) for d in (body.start, body.end))
+            yield Sweep(row["id"], keys, first, last, returns)
 
     def failed(self, job_id: str, error: str) -> None:
         self._write(
@@ -256,7 +261,9 @@ class Runner:
             )
             settings = Settings()
             traded = symbols(job.strategy, trials.params, "ticker")
-            others = same_data(trials, "", store.stored_trials(traded), settings.min_days)
+            keys = configurations(job.strategy, trials.grid, trials.costs, trials.cash_rate)
+            stored = store.stored_trials(traded)
+            others = same_data(keys, trials.returns, stored, settings.min_days)
             report = build_report(trials, job.data, job.benchmark, settings, others)
             directory = store.directory(job.id)
             trials.save(directory / TRIALS_DIR)

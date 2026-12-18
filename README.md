@@ -120,9 +120,9 @@ if __name__ == "__main__":  # the search's worker processes import this file
     print(build_report(trials, data, "SPY").overall.summary)
 ```
 
-The ledger keeps each grid's trials, and a report counts every grid run in it on the same dates, so the deflated Sharpe ratio and PBO account for all of them; without a ledger, a report counts its own grid and says so ([D055](docs/DECISIONS.md#d055-grids-run-with-run_grid-count-each-other-through-a-ledger)). Keep one ledger per study: grids of another study in it only make N larger. A class edited since an earlier run counts as new trials. Deleting a grid's directory keeps its line in `ledger/sweeps.jsonl`, so later reports name the trials they no longer count; deleting the ledger starts the count again.
+The ledger keeps each grid's trials, and a report counts every grid run in it on the same dates, so the deflated Sharpe ratio and PBO account for all of them; without a ledger, a report counts its own grid and says so ([D055](docs/DECISIONS.md#d055-grids-run-with-run_grid-count-each-other-through-a-ledger)). Keep one ledger per study: grids of another study in it only make N larger. A grid run again counts once while its returns repeat, and again once a change to the code changes them. `ledger.load(id)` reloads a grid for another report. Deleting a grid's directory keeps its line in `ledger/sweeps.jsonl`, so later reports name the trials they may no longer count; deleting the ledger starts the count again.
 
-In a notebook, `run_grid` runs the trials in the calling process and warns that it does, since worker processes import the class from a file, and a ledger counts each run as new trials, since the class's source cannot be read.
+In a notebook, `run_grid` runs the trials in the calling process and warns that it does, since worker processes import the class from a file.
 
 Tests and checks:
 

@@ -270,7 +270,7 @@ def build_report(
     rho, rho_squared = average_correlation(tried), mean_squared_correlation(tried)
     # A trial that never trades adds no independent trial to the floor's count.
     live = varying(tried).shape[1]
-    scope = _scope(others, n_trials, shared)
+    scope = _scope(others, n_trials, shared, settings.min_days)
     counts = _TrialCounts(
         n_tried,
         by_correlation=effective_trials(rho, n_tried),
@@ -464,14 +464,13 @@ def _sweeps(n: int) -> str:
     return f"{n} other sweep" if n == 1 else f"{n} other sweeps"
 
 
-def _scope(others: OtherSweeps | None, n_own: int, shared: pd.DataFrame) -> str:
-    """The sentences that say which sweeps the settings counted come from (D055)."""
+def _scope(others: OtherSweeps | None, n_own: int, shared: pd.DataFrame, min_days: int) -> str:
+    """The sentences that say which sweeps the settings counted come from, and which
+    other sweeps they leave out (D055)."""
     alone = f" The {n_own} settings are this sweep's alone"
     if others is None:
         return f"{alone}, since no ledger of other sweeps was given."
-    if not others.counted:
-        text = f"{alone}; no other sweep on the same data adds any."
-    else:
+    if others.counted:
         n, dates = shared.shape[1], pd.DatetimeIndex(shared.index)
         listed = "; ".join(f"sweep {i}: {r.shape[1]}" for i, r in others.counted)
         text = (
@@ -479,12 +478,22 @@ def _scope(others: OtherSweeps | None, n_own: int, shared: pd.DataFrame) -> str:
             f"{_sweeps(len(others.counted))} on the same data ({listed}), compared on the "
             f"{len(dates):,} days from {dates[0].date()} to {dates[-1].date()} that all {n} share."
         )
-    if others.deleted:
-        k = len(others.deleted)
-        listed = "; ".join(f"sweep {i}: {n}" for i, n in others.deleted)
+    elif others.short or others.deleted:
+        text = f"{alone}."
+    else:
+        return f"{alone}; no other sweep on the same data adds any."
+    if others.short:
+        listed = "; ".join(f"sweep {i}: {k} settings, {d:,} days" for i, k, d in others.short)
         text += (
-            f" The count leaves out {_sweeps(k)} with {sum(n for _, n in others.deleted)} "
-            f"settings, since {'its' if k == 1 else 'their'} results were deleted ({listed})."
+            f" It does not count {_sweeps(len(others.short))} that "
+            f"{'shares' if len(others.short) == 1 else 'share'} fewer than the {min_days:,} "
+            f"days a report needs ({listed})."
+        )
+    if others.deleted:
+        listed = "; ".join(f"sweep {i}: {k}" for i, k in others.deleted)
+        text += (
+            f" The count may leave out up to {sum(k for _, k in others.deleted)} settings of "
+            f"{_sweeps(len(others.deleted))} whose results were deleted ({listed})."
         )
     return text
 
