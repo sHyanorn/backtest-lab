@@ -4,7 +4,13 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+
+- `run_grid(..., ledger=Ledger(path))` records each grid's trials, and a report counts every other grid in the ledger, so a library user's deflated Sharpe ratio and PBO count all the grids of a study; a class edited and run again counts as new trials (D055)
+
 ### Changed
+
+- The PBO and DSR summaries always say what N covers: this sweep alone without a ledger, or each other sweep counted, and the sweeps whose results were deleted. `build_report` takes `others`, an `OtherSweeps`, in place of `earlier`. The API keeps a sweep's row when its directory is deleted, and its report endpoint answers 404 (D055)
 
 - Needs Python 3.12 or later, where 0.2.0 needed 3.14, and PSR and DSR give the same digits on every supported version of one platform; CI runs the lint, the tests and the notebook check on 3.12, 3.13 and 3.14 (D054)
 

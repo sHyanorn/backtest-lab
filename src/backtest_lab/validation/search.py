@@ -15,9 +15,9 @@ import threading
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
@@ -25,6 +25,9 @@ import pandas as pd
 
 from backtest_lab.engine.backtest import Costs, run
 from backtest_lab.strategies import MarketData, StrategyRef, strategy_class, strategy_name
+
+if TYPE_CHECKING:
+    from backtest_lab.validation.ledger import Ledger
 
 type Param = bool | int | float | str
 type Params = dict[str, Param]
@@ -137,6 +140,9 @@ class Trials:
     returns: pd.DataFrame  # columns 0..N-1 in grid order
     starts: tuple[pd.Timestamp, ...]  # each trial's own Result.start
     cash_rate: float | str = 0.0  # the daily rate, or the series id (D052)
+    # The ledger the trials are recorded in, and their sweep's id there (D055); not saved.
+    ledger: "Ledger | None" = field(default=None, compare=False, repr=False)
+    sweep: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
         n = len(self.grid)
@@ -296,6 +302,7 @@ def run_grid(
     processes: int | None = None,
     progress: Callable[[int, int], None] | None = None,
     cancel: Callable[[], bool] | None = None,
+    ledger: "Ledger | None" = None,
 ) -> Trials:
     """Backtest every grid point; results do not depend on `processes`.
 
@@ -308,6 +315,9 @@ def run_grid(
     `cancel()` is checked after each trial; when it returns True the worker processes
     are terminated and GridCancelled is raised. Workers are also terminated when
     collecting fails for any other reason, so none outlive the call.
+
+    With a `ledger`, the trials are recorded in it as a new sweep, and a report on them
+    counts the other sweeps it holds (D055).
     """
     cls = strategy_class(strategy)
     params = grid.params()
@@ -358,7 +368,7 @@ def run_grid(
     keep = dates >= max(live)
     matrix = np.column_stack([r for r, _ in outputs])[keep]
     returns = pd.DataFrame(matrix, index=dates[keep], columns=pd.RangeIndex(len(params)))
-    return Trials(
+    trials = Trials(
         strategy=strategy,
         grid=grid,
         costs=costs,
@@ -366,3 +376,6 @@ def run_grid(
         starts=tuple(live),
         cash_rate=data.prices.recorded_cash_rate,
     )
+    if ledger is None:
+        return trials
+    return replace(trials, ledger=ledger, sweep=ledger.record(trials))

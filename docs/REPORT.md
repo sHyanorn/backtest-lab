@@ -4,7 +4,7 @@ The credibility report is one JSON document per parameter search. It runs every 
 
 - Models: `src/backtest_lab/validation/report_schema.py` (pydantic)
 - JSON Schema: [`report.schema.json`](report.schema.json), generated from the models; a test fails if the two differ. Regenerate with `uv run python -m backtest_lab.validation.report_schema > docs/report.schema.json`
-- Builder: `backtest_lab.validation.report.build_report(trials, data, benchmark, settings, earlier)`. `data` must have the cash rate the trials were run with (D052). `earlier` holds an (id, returns) pair for each earlier sweep on the same data, which the API passes (METHODS.md Section 5, D048). It raises when the trials, with those of `earlier`, share fewer days than `Settings.min_days`, 1,512 with the defaults (one walk-forward window)
+- Builder: `backtest_lab.validation.report.build_report(trials, data, benchmark, settings, others)`. `data` must have the cash rate the trials were run with (D052). `others` holds the other sweeps on the same data, which the API passes; without it, a report counts the other sweeps in the ledger `run_grid` recorded the trials in, if any (METHODS.md Section 5, D048, D055). It raises when the trials, with those of the other sweeps, share fewer days than `Settings.min_days`, 1,512 with the defaults (one walk-forward window)
 
 ## Conventions
 
@@ -47,7 +47,7 @@ Every check has `title`, `verdict` (`green`, `yellow` or `red`), `summary` and `
 
 Retention rule: green when the ratio is at least 0.5 and OOS performance is positive, yellow when the ratio is below 0.5 with positive OOS performance, red when OOS performance is not positive or the ratio is undefined.
 
-`deflated_sharpe.metrics` gives the trials run (`n_trials`, with those of earlier sweeps on the same data), the two estimates of the independent trials (`n_effective_correlation`, `n_effective_eigenvalue`) and the larger of them (`n_effective`), which DSR and MinBTL use.
+`deflated_sharpe.metrics` gives the trials run (`n_trials`, with those of the other sweeps on the same data; the `pbo` and `deflated_sharpe` summaries say which sweeps these are, or that there is no ledger), the two estimates of the independent trials (`n_effective_correlation`, `n_effective_eigenvalue`) and the larger of them (`n_effective`), which DSR and MinBTL use.
 
 Units worth noting: `deflated_sharpe.metrics.sharpe_variance` is the variance of the non-annualized Sharpe ratios across trials; `kurtosis` is raw (3 for normal returns); `walk_forward.metrics.is_return` and `oos_return` are annualized arithmetic returns ($252 \times$ mean); `track_record.metrics.min_track_record_years` and the MinBTL fields are in years.
 

@@ -277,8 +277,11 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
             raise HTTPException(409, f"the sweep is {row['status']}")
         store: JobStore = request.app.state.store
         path = store.directory(job_id) / REPORT_FILE
-        # The stored bytes, so the response is identical to the file (REPORT.md).
-        return Response(path.read_bytes(), media_type="application/json")
+        try:
+            # The stored bytes, so the response is identical to the file (REPORT.md).
+            return Response(path.read_bytes(), media_type="application/json")
+        except FileNotFoundError:  # its directory was deleted and its row kept (D018)
+            raise HTTPException(404, "the results of this sweep were deleted") from None
 
     return app
 

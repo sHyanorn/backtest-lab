@@ -14,6 +14,7 @@ from backtest_lab.engine.backtest import Costs, run
 from backtest_lab.engine.metrics import ANNUALIZATION, drawdown_curve, sharpe, summarize
 from backtest_lab.strategies import MarketData, strategy_name
 from backtest_lab.validation import report_schema as rs
+from backtest_lab.validation.ledger import OtherSweeps
 from backtest_lab.validation.pbo import cscv, n_combinations
 from backtest_lab.validation.purged_kfold import purged_cv
 from backtest_lab.validation.search import Trials
@@ -218,15 +219,17 @@ def build_report(
     data: MarketData,
     benchmark: str,
     settings: Settings = Settings(),  # noqa: B008
-    earlier: Sequence[tuple[str, pd.DataFrame]] = (),
+    others: OtherSweeps | None = None,
 ) -> rs.Report:
     """Run every check on `trials` and compare the selected trial with buy and hold of
     `benchmark` over the same dates (D021). `data` must have the cash rate the trials
     were run with, which the benchmark and walk-forward analysis earn too (D052).
 
-    `earlier` holds the id and trial returns of each earlier sweep on the same data. Their
-    trials join this one's in N, the variance of the Sharpe ratios, N-hat and PBO, on the
-    dates all of them share (METHODS.md Section 5).
+    `others` holds the other sweeps on the same data, which the API passes; without it,
+    those of the ledger `run_grid` recorded the trials in, if any. Their trials join this
+    one's in N, the variance of the Sharpe ratios, N-hat and PBO, on the dates all of them
+    share (METHODS.md Section 5). The PBO and DSR summaries say which sweeps they count,
+    or that they count this one alone when there is no ledger (D055).
     """
     if data.prices.recorded_cash_rate != trials.cash_rate:
         raise ValueError(
@@ -250,12 +253,14 @@ def build_report(
     bench = buy_and_hold(benchmark, data, trials.costs).loc[dates].to_numpy(dtype=np.float64)
 
     # Every trial run on the same data, on the dates all of them share
+    if others is None and trials.ledger is not None:
+        others = trials.ledger.others(trials, settings.min_days)
     shared, tried = frame, x
-    if earlier:
-        shared = pd.concat([frame, *(r for _, r in earlier)], axis=1, join="inner")
+    if others is not None and others.counted:
+        shared = pd.concat([frame, *(r for _, r in others.counted)], axis=1, join="inner")
         if len(shared) < settings.min_days:
             raise ValueError(
-                f"the trials share {len(shared)} days with those of earlier sweeps; these "
+                f"the trials share {len(shared)} days with those of other sweeps; these "
                 f"settings need at least {settings.min_days}"
             )
         tried = shared.to_numpy(dtype=np.float64)
@@ -265,7 +270,7 @@ def build_report(
     rho, rho_squared = average_correlation(tried), mean_squared_correlation(tried)
     # A trial that never trades adds no independent trial to the floor's count.
     live = varying(tried).shape[1]
-    counted = _counted(earlier, shared)
+    scope = _scope(others, n_trials, shared)
     counts = _TrialCounts(
         n_tried,
         by_correlation=effective_trials(rho, n_tried),
@@ -277,8 +282,8 @@ def build_report(
         holdout=_holdout_check(trials, settings),
         walk_forward=_walk_forward_check(trials, data, settings),
         purged_cv=_purged_cv_check(trials, settings),
-        pbo=_pbo_check(tried, settings, counts, counted),
-        deflated_sharpe=_dsr_check(moments, daily_sharpe_variance, counts, rho, counted),
+        pbo=_pbo_check(tried, settings, counts, scope),
+        deflated_sharpe=_dsr_check(moments, daily_sharpe_variance, counts, rho, scope),
         track_record=_track_record_check(moments, years, settings.alpha),
         min_backtest_length=_min_backtest_check(
             counts.used, annualize(moments.daily_sharpe), years
@@ -455,21 +460,37 @@ class _TrialCounts:
         )
 
 
-def _counted(earlier: Sequence[tuple[str, pd.DataFrame]], shared: pd.DataFrame) -> str:
-    """The sentence that names the earlier sweeps counted, or nothing without them."""
-    if not earlier:
-        return ""
-    n, dates = shared.shape[1], pd.DatetimeIndex(shared.index)
-    sweeps = "; ".join(f"sweep {job_id}: {returns.shape[1]}" for job_id, returns in earlier)
-    return (
-        f" The {n} settings include {sum(r.shape[1] for _, r in earlier)} from earlier sweeps "
-        f"on the same data ({sweeps}), compared on the {len(dates):,} days from "
-        f"{dates[0].date()} to {dates[-1].date()} that all {n} share."
-    )
+def _sweeps(n: int) -> str:
+    return f"{n} other sweep" if n == 1 else f"{n} other sweeps"
+
+
+def _scope(others: OtherSweeps | None, n_own: int, shared: pd.DataFrame) -> str:
+    """The sentences that say which sweeps the settings counted come from (D055)."""
+    alone = f" The {n_own} settings are this sweep's alone"
+    if others is None:
+        return f"{alone}, since no ledger of other sweeps was given."
+    if not others.counted:
+        text = f"{alone}; no other sweep on the same data adds any."
+    else:
+        n, dates = shared.shape[1], pd.DatetimeIndex(shared.index)
+        listed = "; ".join(f"sweep {i}: {r.shape[1]}" for i, r in others.counted)
+        text = (
+            f" The {n} settings are this sweep's {n_own} and {n - n_own} from "
+            f"{_sweeps(len(others.counted))} on the same data ({listed}), compared on the "
+            f"{len(dates):,} days from {dates[0].date()} to {dates[-1].date()} that all {n} share."
+        )
+    if others.deleted:
+        k = len(others.deleted)
+        listed = "; ".join(f"sweep {i}: {n}" for i, n in others.deleted)
+        text += (
+            f" The count leaves out {_sweeps(k)} with {sum(n for _, n in others.deleted)} "
+            f"settings, since {'its' if k == 1 else 'their'} results were deleted ({listed})."
+        )
+    return text
 
 
 def _pbo_check(
-    x: npt.NDArray[np.float64], s: Settings, trials: _TrialCounts, counted: str
+    x: npt.NDArray[np.float64], s: Settings, trials: _TrialCounts, scope: str
 ) -> rs.PBOCheck:
     result = cscv(x, s.blocks)
     counts, edges = logit_histogram(result.logits, result.n_trials)
@@ -483,7 +504,7 @@ def _pbo_check(
     return rs.PBOCheck(
         title="Probability of backtest overfitting",
         verdict=verdict,
-        summary=summary + counted,
+        summary=summary + scope,
         metrics=rs.PBOMetrics(
             pbo=result.pbo,
             n_combinations=combos,
@@ -498,7 +519,7 @@ def _pbo_check(
 
 
 def _dsr_check(
-    m: SharpeMoments, daily_sharpe_variance: float, trials: _TrialCounts, rho: float, counted: str
+    m: SharpeMoments, daily_sharpe_variance: float, trials: _TrialCounts, rho: float, scope: str
 ) -> rs.DeflatedSharpeCheck:
     n_eff = trials.used
     low, high = sorted((trials.by_correlation, trials.by_eigenvalue))
@@ -518,7 +539,7 @@ def _dsr_check(
     return rs.DeflatedSharpeCheck(
         title="Deflated Sharpe ratio",
         verdict=verdict,
-        summary=summary + counted,
+        summary=summary + scope,
         metrics=rs.DeflatedSharpeMetrics(
             dsr=dsr,
             sharpe=finite(annualize(m.daily_sharpe)),

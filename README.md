@@ -91,6 +91,7 @@ import pandas as pd
 
 from backtest_lab.data.store import connect, load_prices
 from backtest_lab.strategies import MarketData
+from backtest_lab.validation.ledger import Ledger
 from backtest_lab.validation.report import build_report
 from backtest_lab.validation.search import Grid, run_grid
 
@@ -114,11 +115,14 @@ class AboveAverage:
 
 if __name__ == "__main__":  # the search's worker processes import this file
     data = MarketData(load_prices(connect(Path("data/raw")), ["SPY"]))
-    trials = run_grid(AboveAverage, Grid.of({"days": [50, 100, 150, 200]}), data)
+    ledger = Ledger(Path("ledger"))  # every grid of this study
+    trials = run_grid(AboveAverage, Grid.of({"days": [50, 100, 150, 200]}), data, ledger=ledger)
     print(build_report(trials, data, "SPY").overall.summary)
 ```
 
-In a notebook, `run_grid` runs the trials in the calling process and warns that it does, since worker processes import the class from a file.
+The ledger keeps each grid's trials, and a report counts every grid run in it on the same dates, so the deflated Sharpe ratio and PBO account for all of them; without a ledger, a report counts its own grid and says so ([D055](docs/DECISIONS.md#d055-grids-run-with-run_grid-count-each-other-through-a-ledger)). Keep one ledger per study: grids of another study in it only make N larger. A class edited since an earlier run counts as new trials. Deleting a grid's directory keeps its line in `ledger/sweeps.jsonl`, so later reports name the trials they no longer count; deleting the ledger starts the count again.
+
+In a notebook, `run_grid` runs the trials in the calling process and warns that it does, since worker processes import the class from a file, and a ledger counts each run as new trials, since the class's source cannot be read.
 
 Tests and checks:
 

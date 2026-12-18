@@ -1,6 +1,7 @@
 import json
 import multiprocessing
 import re
+import shutil
 import sqlite3
 import time
 from collections.abc import Sequence
@@ -13,11 +14,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backtest_lab.api import jobs, main
-from backtest_lab.api.jobs import STOPPED, TRIALS_DIR, JobStore, same_data
+from backtest_lab.api.jobs import STOPPED, TRIALS_DIR, JobStore
 from backtest_lab.api.main import create_app
 from backtest_lab.data.store import connect, load_prices, macro_series, write_parquet_atomic
 from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.strategies import MarketData
+from backtest_lab.validation.ledger import OtherSweeps, Sweep, same_data
 from backtest_lab.validation.report import Settings, build_report
 from backtest_lab.validation.search import Grid, Trials, run_grid
 from tests.api.conftest import N_DAYS, local_client, write_cache
@@ -67,8 +69,8 @@ def direct_report(
         macro={s: macro_series(con, s) for s in ("DGS10", "DGS3MO")},
     ).with_cash_rate(cash_rate)
     trials = run_grid(strategy, grid, data, processes=1)
-    stored = [(i, Trials.load(data_dir / "jobs" / i / TRIALS_DIR).returns) for i in earlier]
-    report = build_report(trials, data, benchmark, Settings(), stored)
+    stored = tuple((i, Trials.load(data_dir / "jobs" / i / TRIALS_DIR).returns) for i in earlier)
+    report = build_report(trials, data, benchmark, Settings(), OtherSweeps(stored))
     return (report.model_dump_json(indent=2) + "\n").encode()
 
 
@@ -102,8 +104,38 @@ def test_a_report_counts_the_trials_of_earlier_sweeps_on_the_same_data(tmp_path:
     alone = json.loads(direct_report(tmp_path, grid, "ma_crossover", "SPY"))
     assert alone["checks"]["deflated_sharpe"]["metrics"]["n_trials"] == 6
     assert dsr["metrics"]["dsr"] < alone["checks"]["deflated_sharpe"]["metrics"]["dsr"]
-    assert f"earlier sweeps on the same data (sweep {first['id']}: 4)" in dsr["summary"]
+    assert (
+        f"are this sweep's 6 and 4 from 1 other sweep on the same data (sweep {first['id']}: 4)"
+        in (dsr["summary"])
+    )
     assert report.content == direct_report(tmp_path, grid, "ma_crossover", "SPY", [first["id"]])
+
+
+def test_a_report_names_the_earlier_sweeps_whose_results_were_deleted(tmp_path: Path) -> None:
+    write_cache(tmp_path)
+    axes = {"fast": [8, 15, 20], "slow": [60, 80]}
+    with local_client(create_app(tmp_path, processes=1)) as client:
+        first = wait(client, client.post("/api/sweeps", json=SWEEP).json()["id"])
+        other = wait(
+            client,
+            client.post("/api/sweeps", json=SWEEP | {"fixed": {"ticker": "IEF"}}).json()["id"],
+        )
+        # The cleanup D018 describes: the directory goes, the row stays.
+        shutil.rmtree(tmp_path / "jobs" / first["id"])
+        shutil.rmtree(tmp_path / "jobs" / other["id"])
+        second = wait(client, client.post("/api/sweeps", json=SWEEP | {"axes": axes}).json()["id"])
+        assert second["status"] == "done", second
+        dsr = client.get(f"/api/sweeps/{second['id']}/report").json()["checks"]["deflated_sharpe"]
+        assert dsr["metrics"]["n_trials"] == 6
+        assert dsr["summary"].endswith(
+            " The count leaves out 1 other sweep with 4 settings, since its results were deleted "
+            f"(sweep {first['id']}: 4)."
+        )
+        gone = client.get(f"/api/sweeps/{first['id']}/report")
+        assert (gone.status_code, gone.json()["detail"]) == (
+            404,
+            "the results of this sweep were deleted",
+        )
 
 
 def test_a_report_does_not_count_sweeps_on_other_data(tmp_path: Path) -> None:
@@ -123,7 +155,7 @@ def test_a_report_does_not_count_sweeps_on_other_data(tmp_path: Path) -> None:
         last = run(SWEEP | {"start": day[1700]})
         dsr = client.get(f"/api/sweeps/{last}/report").json()["checks"]["deflated_sharpe"]
     assert dsr["metrics"]["n_trials"] == 4
-    assert "earlier sweeps" not in dsr["summary"]
+    assert dsr["summary"].endswith(" no other sweep on the same data adds any.")
 
 
 def test_each_configuration_counts_once_across_sweeps(tmp_path: Path) -> None:
@@ -204,7 +236,8 @@ def test_earlier_sweeps_count_oldest_first_while_all_trials_share_enough_days() 
 
     stored = [("a", trials(5, 0, 2000)), ("b", trials(6, 1000, 3000)), ("c", trials(7, 0, 1600))]
     # b shares 1,000 days with the trials of this sweep and of a
-    assert [i for i, _ in same_data(trials(4, 0, 3000), stored, 1512)] == ["a", "c"]
+    sweeps = [Sweep(i, 2, t) for i, t in stored]
+    assert [i for i, _ in same_data(trials(4, 0, 3000), "", sweeps, 1512).counted] == ["a", "c"]
 
 
 def test_report_states_default_parameters(client: TestClient) -> None:
@@ -252,7 +285,8 @@ def test_a_gap_in_the_traded_ticker_keeps_the_traded_dates(tmp_path: Path) -> No
     traded = prices.close["QQQ"].notna()
     data = MarketData(prices=Prices(open=prices.open[traded], close=prices.close[traded]))
     grid = Grid.of(SWEEP["axes"], {"ticker": "QQQ", "allow_short": False})  # type: ignore[arg-type]
-    expected = build_report(run_grid("ma_crossover", grid, data, processes=1), data, "SPY")
+    trials = run_grid("ma_crossover", grid, data, processes=1)
+    expected = build_report(trials, data, "SPY", Settings(), OtherSweeps())
     assert report.content == (expected.model_dump_json(indent=2) + "\n").encode()
 
 

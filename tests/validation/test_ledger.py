@@ -1,0 +1,129 @@
+import importlib
+import shutil
+import sys
+from dataclasses import make_dataclass
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import pytest
+
+from backtest_lab.strategies import MarketData, StrategyRef
+from backtest_lab.validation.ledger import Ledger
+from backtest_lab.validation.report import Settings, build_report
+from backtest_lab.validation.search import Grid, Trials, run_grid
+from tests.factories import synthetic_market
+
+SETTINGS = Settings(is_days=500, oos_days=250)
+DATA = synthetic_market(n=1200, seed=3)
+FIRST = Grid.of({"fast": [5, 10], "slow": [40, 60]}, {"ticker": "SPY"})
+SECOND = Grid.of({"fast": [15, 20, 25], "slow": [80, 100]}, {"ticker": "SPY"})
+
+# A strategy in a file of its own, as README shows, which the tests edit and import again.
+SOURCE = """
+from dataclasses import dataclass
+
+import pandas as pd
+
+from backtest_lab.strategies import MarketData
+
+
+@dataclass(frozen=True)
+class AboveAverage:
+    ticker: str = "SPY"
+    days: int = 20
+
+    @property
+    def warmup(self) -> int:
+        return self.days - 1
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        average = close.rolling(self.days).mean()
+        return (close > average).astype(float).where(average.notna()).to_frame(self.ticker)
+"""
+
+
+def counted(trials: Trials) -> tuple[int, str]:
+    """The trials a report on `trials` counts, and its DSR summary."""
+    dsr = build_report(trials, DATA, "SPY", SETTINGS).checks.deflated_sharpe
+    return dsr.metrics.n_trials, dsr.summary
+
+
+def run(strategy: StrategyRef, grid: Grid, ledger: Ledger) -> Trials:
+    return run_grid(strategy, grid, DATA, processes=1, ledger=ledger)
+
+
+def test_two_grids_in_one_ledger_count_each_other(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "ledger")
+    first, second = run("ma_crossover", FIRST, ledger), run("ma_crossover", SECOND, ledger)
+    n, summary = counted(second)
+    assert n == 4 + 6
+    assert "are this sweep's 6 and 4 from 1 other sweep on the same data (sweep 1: 4)" in summary
+    # A report built after a later grid counts that grid too.
+    assert counted(first)[0] == 4 + 6
+    assert (tmp_path / "ledger" / "sweeps.jsonl").read_text().count("\n") == 2
+    stored = Trials.load(tmp_path / "ledger" / "2").returns
+    pd.testing.assert_frame_equal(stored, second.returns, check_exact=True, check_freq=False)
+
+
+def test_a_ledger_with_no_other_sweep_says_so(tmp_path: Path) -> None:
+    n, summary = counted(run("ma_crossover", FIRST, Ledger(tmp_path)))
+    assert n == 4
+    assert summary.endswith(
+        " The 4 settings are this sweep's alone; no other sweep on the same data adds any."
+    )
+
+
+def test_a_report_names_the_sweeps_whose_results_were_deleted(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path)
+    first = run("ma_crossover", FIRST, ledger)
+    second = run("ma_crossover", SECOND, ledger)
+    shutil.rmtree(tmp_path / first.sweep)
+    n, summary = counted(second)
+    assert n == 6
+    assert summary.endswith(
+        " The count leaves out 1 other sweep with 4 settings, since its results were deleted "
+        "(sweep 1: 4)."
+    )
+
+
+def test_an_edited_strategy_counts_as_new_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = Ledger(tmp_path / "ledger")
+    grid = Grid.of({"days": [10, 20, 30]})
+    path = tmp_path / "ledger_strategy.py"
+    path.write_text(SOURCE)
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)  # so the reload reads the edit
+    module = importlib.import_module("ledger_strategy")
+    run(module.AboveAverage, grid, ledger)
+    assert counted(run(module.AboveAverage, grid, ledger))[0] == 3  # the same code again
+    path.write_text(SOURCE.replace("close > average", "close > 1.01 * average"))
+    module = importlib.reload(module)
+    assert counted(run(module.AboveAverage, grid, ledger))[0] == 3 + 3
+
+
+def _warmup(self: Any) -> int:
+    return int(self.days) - 1
+
+
+def _weights(self: Any, data: MarketData) -> pd.DataFrame:
+    close = data.prices.close["SPY"]
+    average = close.rolling(self.days).mean()
+    return (close > average).astype(float).where(average.notna()).to_frame("SPY")
+
+
+def test_a_strategy_whose_source_cannot_be_read_counts_every_run(tmp_path: Path) -> None:
+    # A class made without a class statement has no source to read, like one defined in
+    # a notebook, so the ledger cannot tell whether its code changed between runs.
+    made = make_dataclass(
+        "Made",
+        [("days", int, 20)],
+        namespace={"warmup": property(_warmup), "weights": _weights},
+        frozen=True,
+    )
+    ledger, grid = Ledger(tmp_path), Grid.of({"days": [20, 30]})
+    run(made, grid, ledger)
+    assert counted(run(made, grid, ledger))[0] == 2 + 2

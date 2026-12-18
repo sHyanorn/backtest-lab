@@ -8,20 +8,19 @@ import queue
 import sqlite3
 import sys
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
-from backtest_lab.api.params import specs, symbols
+from backtest_lab.api.params import symbols
 from backtest_lab.engine.backtest import Costs
-from backtest_lab.strategies import MarketData, strategy_name
+from backtest_lab.strategies import MarketData
+from backtest_lab.validation.ledger import Sweep, same_data
 from backtest_lab.validation.report import Settings, build_report
-from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Param, Trials, run_grid
+from backtest_lab.validation.search import Grid, GridCancelled, Trials, run_grid
 
 if sys.platform == "win32":
     import msvcrt
@@ -167,20 +166,23 @@ class JobStore:
             (_now(), trial, json.dumps(params), verdict, job_id),
         )
 
-    def stored_trials(self, tickers: set[str]) -> Iterator[tuple[str, Trials]]:
-        """Id and trials of every finished sweep that traded one of `tickers`, oldest first,
-        skipping those whose results were deleted."""
+    def stored_trials(self, tickers: set[str]) -> Iterator[Sweep]:
+        """Every finished sweep that traded one of `tickers`, oldest first. The rows stay
+        when results are deleted, so a sweep whose directory is gone comes without its
+        trials (D055)."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id FROM jobs WHERE status = 'done' ORDER BY rowid"
+                "SELECT id, strategy, request, n_trials FROM jobs WHERE status = 'done' "
+                "ORDER BY rowid"
             ).fetchall()
         for row in rows:
-            directory = self.directory(row["id"]) / TRIALS_DIR
-            if not (directory / META_FILE).exists():
+            request = json.loads(row["request"])
+            grid = Grid.of(request["axes"], request["fixed"], request["categorical"])
+            if not tickers & symbols(row["strategy"], grid.params(), "ticker"):
                 continue
-            meta = json.loads((directory / META_FILE).read_text(encoding="utf-8"))
-            if tickers & symbols(meta["strategy"], Grid.from_json(meta["grid"]).params(), "ticker"):
-                yield row["id"], Trials.load(directory)
+            directory = self.directory(row["id"]) / TRIALS_DIR
+            trials = Trials.load(directory) if directory.exists() else None
+            yield Sweep(row["id"], row["n_trials"], trials)
 
     def failed(self, job_id: str, error: str) -> None:
         self._write(
@@ -191,43 +193,6 @@ class JobStore:
     def close(self) -> None:
         with self._lock:
             self._db.close()
-
-
-type Configuration = tuple[str, tuple[tuple[str, Param], ...], Costs, float | str]
-
-
-def _configurations(trials: Trials) -> list[Configuration]:
-    """Each trial's strategy, parameters with defaults filled, costs and cash rate."""
-    name = strategy_name(trials.strategy)
-    spec = specs(name)
-    return [
-        (
-            name,
-            tuple((s.name, p.get(s.name, s.default)) for s in spec),
-            trials.costs,
-            trials.cash_rate,
-        )
-        for p in trials.params
-    ]
-
-
-def same_data(
-    trials: Trials, stored: Iterable[tuple[str, Trials]], min_days: int
-) -> list[tuple[str, pd.DataFrame]]:
-    """The trials of earlier sweeps a report counts (METHODS.md Section 5), taken oldest
-    first: those of each sweep whose configurations are not counted yet, when its trials
-    share at least `min_days` dates with this sweep's and with those already counted."""
-    seen, dates = set(_configurations(trials)), trials.returns.index
-    counted: list[tuple[str, pd.DataFrame]] = []
-    for job_id, earlier in stored:
-        keys = _configurations(earlier)
-        new = [i for i, key in enumerate(keys) if key not in seen]
-        shared = dates.intersection(earlier.returns.index)
-        if new and len(shared) >= min_days:
-            dates = shared
-            counted.append((job_id, earlier.returns.iloc[:, new]))
-            seen.update(keys[i] for i in new)
-    return counted
 
 
 @dataclass(frozen=True)
@@ -291,8 +256,8 @@ class Runner:
             )
             settings = Settings()
             traded = symbols(job.strategy, trials.params, "ticker")
-            earlier = same_data(trials, store.stored_trials(traded), settings.min_days)
-            report = build_report(trials, job.data, job.benchmark, settings, earlier)
+            others = same_data(trials, "", store.stored_trials(traded), settings.min_days)
+            report = build_report(trials, job.data, job.benchmark, settings, others)
             directory = store.directory(job.id)
             trials.save(directory / TRIALS_DIR)
             tmp = directory / (REPORT_FILE + ".tmp")

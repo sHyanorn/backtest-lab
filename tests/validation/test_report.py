@@ -15,6 +15,7 @@ from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.engine.metrics import ANNUALIZATION, max_drawdown, summarize
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation import report as report_module
+from backtest_lab.validation.ledger import OtherSweeps
 from backtest_lab.validation.pbo import cscv
 from backtest_lab.validation.purged_kfold import purged_cv
 from backtest_lab.validation.report import (
@@ -364,7 +365,8 @@ def test_too_few_independent_trials_get_no_pbo_or_dsr_verdict() -> None:
         assert check.verdict == "not_assessable"
         assert check.summary == (
             f"Only about {fewest:.1f} of the 4 settings tried are independent; "
-            "this check needs at least 10."
+            "this check needs at least 10. The 4 settings are this sweep's alone, since no "
+            "ledger of other sweeps was given."
         )
     assert dsr.dsr is not None  # the figures stay in the report
     others = [c.verdict for key, c in checks if key not in ("pbo", "deflated_sharpe")]
@@ -419,7 +421,8 @@ def test_the_reported_count_is_not_rounded_up_to_the_floor() -> None:
     assert report.checks.deflated_sharpe.metrics.n_effective > 9.95
     summary = report.checks.pbo.summary
     assert summary == (
-        "Only about 9.9 of the 10 settings tried are independent; this check needs at least 10."
+        "Only about 9.9 of the 10 settings tried are independent; this check needs at least 10. "
+        "The 10 settings are this sweep's alone, since no ledger of other sweeps was given."
     )
 
 
@@ -481,7 +484,7 @@ def test_earlier_trials_join_pbo_the_sharpe_variance_and_n_hat() -> None:
     trials, data, alone = _ma_case()
     grid = Grid.of({"seed": list(range(6))}, {"ticker": "SPY", "hold": 5})
     earlier = run_grid("random_signal", grid, data, processes=1).returns.iloc[300:]
-    report = build_report(trials, data, "SPY", SETTINGS, [("a", earlier)])
+    report = build_report(trials, data, "SPY", SETTINGS, OtherSweeps((("a", earlier),)))
     x = pd.concat([trials.returns, earlier], axis=1, join="inner").to_numpy()
     n = x.shape[1]
     dsr, pbo = report.checks.deflated_sharpe.metrics, report.checks.pbo
@@ -494,16 +497,25 @@ def test_earlier_trials_join_pbo_the_sharpe_variance_and_n_hat() -> None:
     assert dsr.sharpe_variance != own.deflated_sharpe.metrics.sharpe_variance
     assert dsr.n_effective_correlation != own.deflated_sharpe.metrics.n_effective_correlation
     assert pbo.metrics.pbo != own.pbo.metrics.pbo
-    assert "The 24 settings include 6 from earlier sweeps on the same data (sweep a: 6)" in (
-        pbo.summary
+    assert (
+        "The 24 settings are this sweep's 18 and 6 from 1 other sweep on the same data (sweep a: 6)"
+        in (pbo.summary)
     )
+
+
+def test_without_a_ledger_the_summaries_say_only_this_sweep_counts() -> None:
+    # A grid run without a ledger cannot count the other grids run on the same data (D055).
+    checks = _ma_case()[2].checks
+    alone = " The 18 settings are this sweep's alone, since no ledger of other sweeps was given."
+    assert checks.deflated_sharpe.summary.endswith(alone)
+    assert checks.pbo.summary.endswith(alone)
 
 
 def test_earlier_trials_must_share_enough_days() -> None:
     trials, data, _ = _ma_case()
     earlier = trials.returns.iloc[-700:]
-    with pytest.raises(ValueError, match="share 700 days with those of earlier sweeps"):
-        build_report(trials, data, "SPY", SETTINGS, [("a", earlier)])
+    with pytest.raises(ValueError, match="share 700 days with those of other sweeps"):
+        build_report(trials, data, "SPY", SETTINGS, OtherSweeps((("a", earlier),)))
 
 
 def test_benchmark_takes_no_part_in_the_verdicts() -> None:
