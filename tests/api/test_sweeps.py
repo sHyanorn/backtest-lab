@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from backtest_lab.api import jobs, main
 from backtest_lab.api.jobs import STOPPED, TRIALS_DIR, JobStore
 from backtest_lab.api.main import create_app
+from backtest_lab.api.schemas import SweepRequest
 from backtest_lab.data.store import connect, load_prices, macro_series, write_parquet_atomic
 from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.strategies import MarketData
@@ -228,6 +229,29 @@ def test_sweeps_that_differ_only_in_the_cash_rate_count_as_separate_trials(
             count(SWEEP | {"cash_rate": 0}),  # as does the first, which reads as rate 0
         ]
     assert counts == [4, 8, 12, 12, 12]
+
+
+def test_a_sweep_stored_before_the_borrow_fee_reads_as_paying_none(data_dir: Path) -> None:
+    free = SWEEP | {"costs": {"borrow_bps": 0}}
+
+    def count(client: TestClient, sweep: dict[str, Any], borrow: float) -> int:
+        status = wait(client, client.post("/api/sweeps", json=sweep).json()["id"])
+        assert status["status"] == "done", status
+        report = client.get(f"/api/sweeps/{status['id']}/report").json()
+        assert report["costs"]["borrow_bps"] == borrow
+        return int(report["checks"]["deflated_sharpe"]["metrics"]["n_trials"])
+
+    with local_client(create_app(data_dir, processes=1)) as client:
+        assert count(client, free, 0) == 4
+    # A server before the fee stored requests without a borrow rate.
+    with closing(sqlite3.connect(data_dir / "jobs" / "jobs.sqlite3")) as con, con:
+        (request,) = con.execute("SELECT request FROM jobs").fetchone()
+        old = json.loads(request)
+        del old["costs"]["borrow_bps"]
+        con.execute("UPDATE jobs SET request = ?", (json.dumps(old),))
+    with local_client(create_app(data_dir, processes=1)) as client:
+        assert count(client, free, 0) == 4  # the same trials, counted once
+        assert count(client, SWEEP, 25) == 8  # another rate, other trials
 
 
 def test_a_cash_rate_the_cache_does_not_cover_is_rejected(late_macro_dir: Path) -> None:
@@ -459,8 +483,9 @@ def test_restart_keeps_finished_sweeps_fails_the_interrupted_one_and_runs_the_qu
     # What a killed server leaves behind: one sweep running, others waiting.
     running, waiting, stale = "a" * 32, "b" * 32, "c" * 32
     store = JobStore(tmp_path / "jobs")
-    for job_id, request in [(running, SWEEP), (waiting, SWEEP), (stale, {})]:
-        assert store.enqueue(job_id, "ma_crossover", json.dumps(request), 4, max_queued=10)
+    stored = SweepRequest.model_validate(SWEEP).model_dump_json()  # as the server stores it
+    for job_id, request in [(running, stored), (waiting, stored), (stale, "{}")]:
+        assert store.enqueue(job_id, "ma_crossover", request, 4, max_queued=10)
     store.started(running)
     store.close()
     with local_client(create_app(tmp_path, processes=1)) as client:

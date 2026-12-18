@@ -1,6 +1,6 @@
 # Demo Results
 
-Results of three parameter searches on SPY, registered before any strategy was run on real data, of registered tests against buy and hold on samples the grids never saw, and of post hoc analyses. SPY data run from 1993-01-29 to 2026-10-30, and each report's sample starts once every setting in its grid has a signal. Costs are 1 bp in fees and 5 bps in slippage per side, and Sharpe ratios are annualized and net of costs.
+Results of three parameter searches on SPY, registered before any strategy was run on real data, of registered tests against buy and hold on samples the grids never saw, and of post hoc analyses. SPY data run from 1993-01-29 to 2026-10-30, and each report's sample starts once every setting in its grid has a signal. Costs are 1 bp in fees and 5 bps in slippage per side, shorts pay no borrow fee (D056), and Sharpe ratios are annualized and net of costs.
 
 - The moving-average and momentum searches are borderline (yellow): one check of eight, the deflated Sharpe ratio (0.945) and PBO (0.12) respectively, falls short of a pass. The random-signal control is red and fails 6 of 8 checks.
 - No setting of either grid is shown to beat buy and hold in Sharpe ratio or mean return, after correcting for the grids and for the families: on the US market from 1926 to 1993 the smallest Holm-adjusted p is 1.0 (4 families), on eight ETFs 0.928 (32 families).

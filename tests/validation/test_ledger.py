@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
+from backtest_lab.engine.backtest import Costs
 from backtest_lab.strategies import MarketData, MovingAverageCrossover, StrategyRef
 from backtest_lab.validation.ledger import Ledger
 from backtest_lab.validation.report import Settings, build_report
@@ -181,6 +182,20 @@ def test_a_strategy_without_source_counts_once_when_its_returns_repeat(tmp_path:
     ledger, grid = Ledger(tmp_path), Grid.of({"days": [20, 30]})
     run(made, grid, ledger)
     assert counted(run(made, grid, ledger))[0] == 2
+
+
+def test_another_borrow_rate_is_another_trial_and_old_lines_pay_none(tmp_path: Path) -> None:
+    ledger, free = Ledger(tmp_path), Costs(borrow_bps=0.0)
+    run_grid("ma_crossover", FIRST, DATA, free, processes=1, ledger=ledger)
+    # A line written before shorts paid a borrow fee records none.
+    index = tmp_path / "sweeps.jsonl"
+    line = json.loads(index.read_text(encoding="utf-8"))
+    del line["costs"]["borrow_bps"]
+    index.write_text(json.dumps(line) + "\n", encoding="utf-8")
+    again = run_grid("ma_crossover", FIRST, DATA, free, processes=1, ledger=ledger)
+    assert counted(again)[0] == 4
+    # Long-only returns are the same at any rate, but another rate is another configuration.
+    assert counted(run("ma_crossover", FIRST, ledger))[0] == 4 + 4
 
 
 def test_a_sweep_reloaded_from_the_ledger_does_not_count_itself(tmp_path: Path) -> None:

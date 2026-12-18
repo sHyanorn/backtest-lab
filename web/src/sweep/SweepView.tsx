@@ -25,6 +25,7 @@ function initial(strategy: StrategyInfo): FormState {
     end: '',
     fee: '1',
     slippage: '5',
+    borrow: '25',
   }
 }
 
@@ -238,6 +239,18 @@ export default function SweepView({
               />
               {shownErrors.slippage && (
                 <small className="field-error">{shownErrors.slippage}</small>
+              )}
+            </label>
+            <label className="field">
+              <span>Borrow, bps a year</span>
+              <input
+                value={form.borrow}
+                inputMode="decimal"
+                aria-invalid={shownErrors.borrow ? true : undefined}
+                onChange={(e) => set({ borrow: e.target.value })}
+              />
+              {shownErrors.borrow && (
+                <small className="field-error">{shownErrors.borrow}</small>
               )}
             </label>
           </div>

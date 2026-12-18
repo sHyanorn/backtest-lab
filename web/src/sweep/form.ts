@@ -51,6 +51,7 @@ export interface FormState {
   end: string
   fee: string
   slippage: string
+  borrow: string
 }
 
 export type Built =
@@ -74,9 +75,11 @@ export function buildRequest(form: FormState): Built {
   const trials = Object.values(axes).reduce((n, v) => n * v.length, 1)
   const fee = Number(form.fee)
   const slippage = Number(form.slippage)
+  const borrow = Number(form.borrow)
   if (form.fee === '' || !(fee >= 0)) errors.fee = 'Enter 0 or more'
   if (form.slippage === '' || !(slippage >= 0))
     errors.slippage = 'Enter 0 or more'
+  if (form.borrow === '' || !(borrow >= 0)) errors.borrow = 'Enter 0 or more'
   if (form.start && form.end && form.start >= form.end)
     errors.end = 'End after the start'
   if (Object.keys(axes).length === 0 && Object.keys(errors).length === 0) {
@@ -95,7 +98,7 @@ export function buildRequest(form: FormState): Built {
       categorical,
       ...(form.start ? { start: form.start } : {}),
       ...(form.end ? { end: form.end } : {}),
-      costs: { fee_bps: fee, slippage_bps: slippage },
+      costs: { fee_bps: fee, slippage_bps: slippage, borrow_bps: borrow },
     },
   }
 }

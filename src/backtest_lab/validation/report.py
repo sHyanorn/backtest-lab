@@ -3,7 +3,7 @@ plain-language summary (docs/REPORT.md; thresholds in D022)."""
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 
 import numpy as np
@@ -304,7 +304,7 @@ def build_report(
             n_trials=n_trials,
         ),
         sample=rs.Sample(start=dates[0].date(), end=dates[-1].date(), n_days=n_days, years=years),
-        costs=rs.CostInfo(fee_bps=trials.costs.fee_bps, slippage_bps=trials.costs.slippage_bps),
+        costs=rs.CostInfo.model_validate(asdict(trials.costs)),
         cash_rate=trials.cash_rate,
         selected=rs.Selected(trial=best, params=params[best], metrics=selected),
         benchmark=rs.Benchmark(

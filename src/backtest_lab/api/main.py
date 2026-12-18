@@ -17,7 +17,14 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from backtest_lab.api.jobs import REPORT_FILE, JobStore, Runner, SweepJob, lock_directory
+from backtest_lab.api.jobs import (
+    REPORT_FILE,
+    JobStore,
+    Runner,
+    SweepJob,
+    lock_directory,
+    stored_request,
+)
 from backtest_lab.api.market import Market, load_market
 from backtest_lab.api.params import (
     ParamError,
@@ -136,7 +143,7 @@ def _prepare(body: SweepRequest, market: Market, job_id: str | None = None) -> S
         strategy=body.strategy,
         grid=grid,
         data=data,
-        costs=Costs(body.costs.fee_bps, body.costs.slippage_bps),
+        costs=Costs(**body.costs.model_dump()),
         benchmark=benchmark,
     )
 
@@ -156,7 +163,7 @@ def _requeue(store: JobStore, runner: Runner, market: Market | None) -> None:
             store.failed(job_id, NO_MARKET)
             continue
         try:
-            job = _prepare(SweepRequest.model_validate_json(request), market, job_id)
+            job = _prepare(stored_request(request), market, job_id)
         except HTTPException as exc:  # the cache no longer supports the request
             store.failed(job_id, str(exc.detail))
         except ValueError as exc:  # the stored request no longer parses
@@ -223,7 +230,7 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
             data = market.between(body.start, body.end, tickers).with_cash_rate(body.cash_rate)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        costs = Costs(body.costs.fee_bps, body.costs.slippage_bps)
+        costs = Costs(**body.costs.model_dump())
         try:
             result = run(strategy.weights(data), data.prices, costs)
         except ValueError as exc:  # e.g. a position in a ticker before it lists
@@ -243,6 +250,7 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
             n_days=len(returns),
             metrics=metrics_model(values),
             annual_turnover=float(result.turnover.loc[result.start :].mean() * ANNUALIZATION),
+            annual_borrow=float(result.borrow.loc[result.start :].mean() * ANNUALIZATION),
             series=Curve(
                 dates=weeks,
                 equity=curve.equity,

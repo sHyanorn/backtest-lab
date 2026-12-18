@@ -46,6 +46,7 @@ function form(
     end: '',
     fee: '1',
     slippage: '5',
+    borrow: '25',
     ...extra,
   }
 }
@@ -83,7 +84,7 @@ describe('buildRequest', () => {
         strategy: 'ma_crossover',
         axes: { fast: [10, 20], slow: [100, 200], allow_short: [false, true] },
         fixed: { ticker: 'SPY' },
-        costs: { fee_bps: 1, slippage_bps: 5 },
+        costs: { fee_bps: 1, slippage_bps: 5, borrow_bps: 25 },
       },
     })
   })
@@ -124,12 +125,16 @@ describe('buildRequest', () => {
     const built = buildRequest(
       form(
         { fast: '10, 20' },
-        { fee: '-1', start: '2020-01-01', end: '2019-01-01' },
+        { fee: '-1', borrow: '-1', start: '2020-01-01', end: '2019-01-01' },
       ),
     )
     expect(built).toMatchObject({
       ok: false,
-      errors: { fee: expect.any(String), end: expect.any(String) },
+      errors: {
+        fee: expect.any(String),
+        borrow: expect.any(String),
+        end: expect.any(String),
+      },
     })
   })
 })

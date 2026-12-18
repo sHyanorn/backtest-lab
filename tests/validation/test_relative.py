@@ -36,6 +36,11 @@ from tests.factories import french_zip, price_frame
 CODE = "commit a"
 
 
+def test_the_registered_variants_pay_no_borrow_fee() -> None:
+    # D043 predates the borrow fee, so a rerun reproduces its configuration (D056).
+    assert {v.costs.borrow_bps for v in FRENCH_VARIANTS + YAHOO_VARIANTS} == {0.0}
+
+
 def test_cash_earns_the_rate_beside_the_position_earning_the_day() -> None:
     dates = pd.bdate_range("2024-01-02", periods=5).as_unit("us")
     prices = Prices.from_returns(pd.DataFrame({"M": [0.01, 0.02, -0.03, 0.04, 0.05]}, dates))

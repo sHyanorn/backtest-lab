@@ -17,7 +17,7 @@ Each method lists the problem it solves, the formula, the intuition, references,
 
 ## Conventions
 
-- $r_t$, $t = 1, \dots, T$: daily simple returns of a strategy, **net of transaction costs and slippage**. Every metric and test below is computed on net returns.
+- $r_t$, $t = 1, \dots, T$: daily simple returns of a strategy, **net of transaction costs, slippage and the borrow fee of shorts**. Every metric and test below is computed on net returns.
 - $A = 252$: trading days per year, used for all annualization.
 - $\widehat{SR}$ without a subscript is the **non-annualized** (daily) Sharpe ratio $\bar r / s$, with $s$ the sample standard deviation (`ddof=1`). $\widehat{SR}_{\text{ann}} = \sqrt{A}\,\widehat{SR}$. PSR, MinTRL and DSR take the non-annualized value; MinBTL takes the annualized value.
 - $\hat\gamma_3$: sample skewness; $\hat\gamma_4$: sample **raw** kurtosis (3 for a normal distribution, not excess kurtosis). Both are the population-moment estimators, i.e. `scipy.stats.skew(x)` and `scipy.stats.kurtosis(x, fisher=False)`.

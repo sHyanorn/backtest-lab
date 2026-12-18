@@ -264,9 +264,19 @@ def test_a_report_refuses_data_with_another_cash_rate() -> None:
         build_report(trials, data.with_cash_rate(2e-4), "SPY", SETTINGS)
 
 
+def test_reports_record_the_borrow_rate_and_older_ones_read_as_zero() -> None:
+    _, _, report = _ma_case()
+    assert report.schema_version == "1.3"
+    assert report.costs.borrow_bps == 25.0
+    old = report.model_dump(mode="json") | {"schema_version": "1.2"}
+    del old["costs"]["borrow_bps"]
+    assert Report.model_validate(old).costs.borrow_bps == 0.0
+    for path in DEMO.glob("*.json"):
+        assert Report.model_validate_json(path.read_text(encoding="utf-8")).costs.borrow_bps == 0
+
+
 def test_reports_written_before_the_cash_rate_read_as_zero() -> None:
     _, _, report = _ma_case()
-    assert report.schema_version == "1.2"
     old = report.model_dump(mode="json") | {"schema_version": "1.1"}
     del old["cash_rate"]
     assert Report.model_validate(old).cash_rate == 0.0

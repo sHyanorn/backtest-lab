@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -52,7 +53,8 @@ def test_backtest_matches_the_engine(client: TestClient, data_dir: Path) -> None
     assert body["start"] == f"{result.start:%Y-%m-%d}"
     assert body["n_days"] == len(net)
     assert body["metrics"]["sharpe"] == pytest.approx(sharpe(net), abs=1e-12)
-    assert body["costs"] == {"fee_bps": 1.0, "slippage_bps": 5.0}
+    assert body["costs"] == {"fee_bps": 1.0, "slippage_bps": 5.0, "borrow_bps": 25.0}
+    assert body["annual_borrow"] == 0.0  # long only
     assert body["params"] == params | {"allow_short": False}  # defaults are stated
     assert len(body["series"]["dates"]) == len(body["series"]["equity"])
 
@@ -85,6 +87,28 @@ def test_backtest_date_range_and_costs(client: TestClient) -> None:
     assert free["metrics"]["cagr"] > full["metrics"]["cagr"]
 
 
+def test_backtest_shorts_pay_the_borrow_fee(client: TestClient) -> None:
+    params = {"ticker": "SPY", "fast": 10, "slow": 50, "allow_short": True}
+    base = {"strategy": "ma_crossover", "params": params}
+
+    def post(borrow: object) -> dict[str, Any]:
+        r = client.post("/api/backtests", json=base | {"costs": {"borrow_bps": borrow}})
+        assert r.status_code == 200, r.text
+        body: dict[str, Any] = r.json()
+        assert body["costs"]["borrow_bps"] == borrow
+        return body
+
+    free, paid, dear = post(0), post(25), post({"SPY": 3000})
+    assert free["annual_borrow"] == 0.0
+    # The fee a year is the rate times the share of the year spent short.
+    assert 0 < paid["annual_borrow"] < 0.0025
+    assert dear["annual_borrow"] == pytest.approx(120 * paid["annual_borrow"], rel=1e-9)
+    assert free["metrics"]["cagr"] > paid["metrics"]["cagr"] > dear["metrics"]["cagr"]
+    r = client.post("/api/backtests", json=base | {"costs": {"borrow_bps": {"IEF": 25}}})
+    assert r.status_code == 422
+    assert "no borrow rate for SPY" in r.text
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -97,6 +121,8 @@ def test_backtest_date_range_and_costs(client: TestClient) -> None:
         {"strategy": "ma_crossover", "params": {"ticker": "QQQ"}},
         {"strategy": "ma_crossover", "extra": 1},
         {"strategy": "ma_crossover", "costs": {"fee_bps": -1}},
+        {"strategy": "ma_crossover", "costs": {"borrow_bps": -1}},
+        {"strategy": "ma_crossover", "costs": {"borrow_bps": {"SPY": -1}}},
         {"strategy": "ma_crossover", "start": "2030-01-01"},
         {"strategy": "rate_rotation", "params": {"long_rate": "DGS30"}},
         # a string parameter must name the right kind of symbol

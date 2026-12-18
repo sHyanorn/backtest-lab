@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from backtest_lab.validation.demo import SEARCHES, Search
+from backtest_lab.validation.demo import COSTS, SEARCHES, Search
 from backtest_lab.validation.pbo import cscv
 from backtest_lab.validation.posthoc import analyse, drawdown_episodes, trial_counts
 from backtest_lab.validation.report import (
@@ -47,7 +47,7 @@ def test_analyse_is_consistent_with_the_registered_methods() -> None:
         {"fast": [5, 10], "slow": [40, 80], "allow_short": [False, True]}, {"ticker": "SPY"}
     )
     result = analyse(Search("ma", "ma_crossover", grid), data, processes=1)
-    x = run_grid("ma_crossover", grid, data, processes=1).returns.to_numpy()
+    x = run_grid("ma_crossover", grid, data, COSTS, processes=1).returns.to_numpy()
     assert result["pbo"]["full_grid"] == cscv(x, blocks=16).pbo
     assert (
         result["pbo"]["long_only_half"] == cscv(x[:, ::2], blocks=16).pbo

@@ -1,4 +1,5 @@
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -27,11 +28,14 @@ WEIGHTS = pd.DataFrame(
 )
 
 
-def simulate(weights: pd.DataFrame, prices: Prices, cost_rate: float = 0.0) -> np.ndarray:
+def simulate(
+    weights: pd.DataFrame, prices: Prices, cost_rate: float = 0.0, borrow_bps: float = 0.0
+) -> np.ndarray:
     """Reference: track shares and cash, trade at each open to the previous close's target.
 
     The capital that no position held at the previous close earns that close's cash rate
-    overnight.
+    overnight, and the shorts held at that close pay `borrow_bps` a year on their value,
+    1/252 of it a night.
     """
     o, c = prices.open.to_numpy(), prices.close.to_numpy()
     w = weights.fillna(0.0).to_numpy()
@@ -40,8 +44,10 @@ def simulate(weights: pd.DataFrame, prices: Prices, cost_rate: float = 0.0) -> n
     cash, value = 1.0, 1.0
     out = []
     for t in range(1, len(o)):
-        idle = value - np.abs(shares * np.nan_to_num(c[t - 1])).sum()
-        at_open = cash + shares @ np.nan_to_num(o[t]) + rate[t - 1] * idle
+        held = shares * np.nan_to_num(c[t - 1])
+        idle = value - np.abs(held).sum()
+        fee = borrow_bps / 1e4 / 252 * np.maximum(-held, 0.0).sum()
+        at_open = cash + shares @ np.nan_to_num(o[t]) + rate[t - 1] * idle - fee
         target = w[t - 1] * at_open
         traded = np.abs(target - shares * np.nan_to_num(o[t])).sum()
         at_open -= cost_rate * traded
@@ -97,10 +103,10 @@ def test_flat_capital_compounds_at_the_cash_rate() -> None:
     assert len(returns) == n
     assert np.prod(1 + returns) - 1 == pytest.approx((1 + rate) ** n - 1, rel=1e-10)
     # A short holds its capital, so after the day it is entered neither that capital nor
-    # the short's proceeds earn the rate.
+    # the short's proceeds earn the rate, and it pays its borrow fee.
     short = run(flat.assign(A=-1.0), prices, ZERO).returns
     assert short.iloc[0] == pytest.approx(rate)
-    assert (short.iloc[1:] == 0.0).all()
+    assert short.iloc[1:].to_numpy() == pytest.approx(-25 / 1e4 / 252, rel=1e-9)
 
 
 def test_flat_capital_earns_the_rate_of_each_night() -> None:
@@ -139,23 +145,93 @@ def test_matches_share_simulation_with_shorts_and_listing() -> None:
     raw[:50, 3] = 0.0
     weights = pd.DataFrame(raw / np.abs(raw).sum(axis=1, keepdims=True), index=dates)
     prices = Prices(open=open_, close=close)
-    result = run(weights, prices, ZERO)
-    assert result.returns.to_numpy() == pytest.approx(
+    free = Costs(fee_bps=0.0, slippage_bps=0.0, borrow_bps=0.0)
+    assert run(weights, prices, free).returns.to_numpy() == pytest.approx(
         simulate(weights, prices), rel=1e-9, abs=1e-12
     )
+    # Trading costs and the default borrow fee, then a borrow rate of 30% a year.
+    c, b = Costs().rate, 25.0
     assert run(weights, prices).returns.to_numpy() == pytest.approx(
-        simulate(weights, prices, Costs().rate), rel=1e-9, abs=1e-12
+        simulate(weights, prices, c, b), rel=1e-9, abs=1e-12
+    )
+    dear = Costs(borrow_bps=3000.0)
+    assert run(weights, prices, dear).returns.to_numpy() == pytest.approx(
+        simulate(weights, prices, c, 3000.0), rel=1e-9, abs=1e-12
     )
     # Positions of gross exposure 0.6, so cash beside longs and shorts earns a rate.
     earning = replace(prices, cash_rate=0.0003)
     assert run(0.6 * weights, earning).returns.to_numpy() == pytest.approx(
-        simulate(0.6 * weights, earning, Costs().rate), rel=1e-9, abs=1e-12
+        simulate(0.6 * weights, earning, c, b), rel=1e-9, abs=1e-12
     )
     rates = pd.Series(rng.uniform(0, 7e-4, n), index=dates, name="R")
     varying = replace(prices, cash_rate=rates)
     assert run(0.6 * weights, varying).returns.to_numpy() == pytest.approx(
-        simulate(0.6 * weights, varying, Costs().rate), rel=1e-9, abs=1e-12
+        simulate(0.6 * weights, varying, c, b), rel=1e-9, abs=1e-12
     )
+
+
+def _constant(dates: pd.DatetimeIndex, tickers: list[str]) -> Prices:
+    constant = pd.DataFrame(100.0, index=dates, columns=tickers)
+    return Prices(open=constant, close=constant)
+
+
+def test_a_short_pays_the_yearly_borrow_fee_a_night_at_a_time() -> None:
+    # A -1 short held at 252 closes pays 25 bps a year, 1/252 of it a night, on the
+    # capital the fees of the nights before left: $2,496.89 on $1,000,000.
+    dates = pd.bdate_range("2024-01-02", periods=254).as_unit("us")
+    short = pd.DataFrame(-1.0, index=dates, columns=["A"])
+    returns = run(short, _constant(dates, ["A"]), ZERO).returns
+    assert 1_000_000 * (1 - np.prod(1 + returns)) == pytest.approx(2496.89, abs=0.005)
+
+
+def test_a_short_pays_for_each_close_it_is_held_at() -> None:
+    # Traded at the opens of days 1 and 4, so held at closes 1 to 3: the entry day pays
+    # nothing, the nights after closes 1 to 3 are paid on days 2 to 4, and day 5 nothing.
+    dates = pd.bdate_range("2024-01-02", periods=6).as_unit("us")
+    short = pd.DataFrame({"A": [-1.0, -1.0, -1.0, 0.0, 0.0, 0.0]}, index=dates)
+    returns = run(short, _constant(dates, ["A"]), ZERO).returns
+    night = 25 / 1e4 / 252
+    assert list(returns) == [0.0, *[pytest.approx(-night, rel=1e-9)] * 3, 0.0]
+
+
+def test_each_ticker_pays_its_own_borrow_rate() -> None:
+    dates = pd.bdate_range("2024-01-02", periods=6).as_unit("us")
+    weights = pd.DataFrame(
+        {"A": [-0.25] * 3 + [0.0] * 3, "B": [-0.75] * 3 + [0.0] * 3}, index=dates
+    )
+    costs = Costs(fee_bps=0.0, slippage_bps=0.0, borrow_bps={"A": 25.0, "B": 3000.0})
+    result = run(weights, _constant(dates, ["A", "B"]), costs)
+    night = (0.25 * 25 + 0.75 * 3000) / 1e4 / 252
+    assert list(result.borrow) == [0.0, *[pytest.approx(night, rel=1e-12)] * 3, 0.0]
+    assert list(result.returns) == [0.0, *[pytest.approx(-night, rel=1e-9)] * 3, 0.0]
+
+
+def test_a_short_in_a_ticker_without_a_borrow_rate_is_refused() -> None:
+    weights = pd.DataFrame({"A": [1.0, 1.0, 0.0, 0.0], "B": [0.0, 0.0, -1.0, 0.0]}, index=DATES)
+    with pytest.raises(ValueError, match="no borrow rate for B"):
+        run(weights, PRICES, Costs(borrow_bps={"A": 25.0}))
+    # A ticker held only long needs none.
+    run(weights.clip(lower=0.0), PRICES, Costs(borrow_bps={}))
+
+
+def test_a_long_only_run_is_unchanged_by_the_borrow_rate() -> None:
+    rng = np.random.default_rng(1)
+    n, k = 300, 3
+    dates = pd.bdate_range("2020-01-01", periods=n).as_unit("us")
+    close = pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 0.01, (n, k)), axis=0)), index=dates)
+    open_ = close.shift(1) * np.exp(rng.normal(0, 0.005, (n, k)))
+    open_.iloc[0] = close.iloc[0]
+    rates = pd.Series(rng.uniform(0, 7e-4, n), index=dates, name="R")
+    prices = Prices(open=open_, close=close, cash_rate=rates)
+    raw = rng.uniform(0, 1, (n, k))
+    weights = pd.DataFrame(0.8 * raw / raw.sum(axis=1, keepdims=True), index=dates)
+    free = run(weights, prices, Costs(borrow_bps=0.0))
+    for costs in (Costs(borrow_bps=25.0), Costs(borrow_bps=3000.0), Costs(borrow_bps={})):
+        result = run(weights, prices, costs)
+        for field in ("returns", "gross_returns", "turnover", "costs", "borrow"):
+            pd.testing.assert_series_equal(
+                getattr(result, field), getattr(free, field), check_exact=True
+            )
 
 
 def test_warmup_rows_are_flat_and_start_is_reported() -> None:
@@ -243,10 +319,13 @@ def test_weights_must_cover_every_price_date() -> None:
         run(WEIGHTS.iloc[::2], PRICES)
 
 
-@pytest.mark.parametrize("field", ["fee_bps", "slippage_bps"])
-def test_negative_costs_are_rejected(field: str) -> None:
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"fee_bps": -1.0}, {"slippage_bps": -1.0}, {"borrow_bps": -1.0}, {"borrow_bps": {"A": -1.0}}],
+)
+def test_negative_costs_are_rejected(kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="non-negative"):
-        Costs(**{field: -1.0})
+        Costs(**kwargs)
 
 
 @pytest.mark.parametrize(

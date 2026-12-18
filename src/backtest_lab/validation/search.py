@@ -15,7 +15,7 @@ import threading
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -163,7 +163,7 @@ class Trials:
             "format_version": FORMAT_VERSION,
             "strategy": strategy_name(self.strategy),
             "grid": self.grid.to_json(),
-            "costs": {"fee_bps": self.costs.fee_bps, "slippage_bps": self.costs.slippage_bps},
+            "costs": asdict(self.costs),
             "cash_rate": self.cash_rate,
             "start": _iso(self.returns.index[0]),
             "end": _iso(self.returns.index[-1]),
@@ -192,11 +192,17 @@ class Trials:
         return cls(
             strategy=meta["strategy"],
             grid=grid,
-            costs=Costs(**meta["costs"]),
+            costs=recorded_costs(meta["costs"]),
             returns=returns,
             starts=tuple(pd.Timestamp(t["start"]) for t in meta["trials"]),
             cash_rate=meta.get("cash_rate", 0.0),  # absent from files before D052
         )
+
+
+def recorded_costs(costs: Mapping[str, Any]) -> Costs:
+    """Costs as a file records them; files written before shorts paid a borrow fee
+    record none, which is a rate of 0 (D056)."""
+    return Costs(**{"borrow_bps": 0.0, **costs})
 
 
 def _iso(ts: pd.Timestamp) -> str:

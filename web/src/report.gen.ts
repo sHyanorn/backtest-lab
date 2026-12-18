@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type SchemaVersion = '1.0' | '1.1' | '1.2'
+export type SchemaVersion = '1.0' | '1.1' | '1.2' | '1.3'
 export type Name = string
 export type Param = boolean | number | string
 export type NTrials = number
@@ -15,6 +15,11 @@ export type NDays = number
 export type Years = number
 export type FeeBps = number
 export type SlippageBps = number
+export type BorrowBps =
+  | number
+  | {
+      [k: string]: number
+    }
 export type CashRate = number | string
 export type Trial = number
 export type Cagr = number | null
@@ -160,6 +165,7 @@ export interface Sample {
 export interface CostInfo {
   fee_bps: FeeBps
   slippage_bps: SlippageBps
+  borrow_bps?: BorrowBps
 }
 /**
  * The trial with the highest Sharpe ratio over the whole sample.

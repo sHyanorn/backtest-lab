@@ -1,9 +1,12 @@
 """Vectorized daily backtest with next-open fills (see D013)."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+
+from backtest_lab.engine.metrics import ANNUALIZATION
 
 LEVERAGE_TOL = 1e-9
 # A daily cash rate larger than this in size is a yearly or percent figure; the highest
@@ -17,14 +20,27 @@ INFORMATION_SPAN = 1
 
 @dataclass(frozen=True)
 class Costs:
-    """Costs per unit of traded notional, in basis points (see D014)."""
+    """Costs in basis points: fees and slippage per unit of traded notional (D014), and
+    the yearly fee on the value of a short, one rate for every ticker or a rate for each
+    ticker the weights short (D056)."""
 
     fee_bps: float = 1.0
     slippage_bps: float = 5.0
+    borrow_bps: float | Mapping[str, float] = 25.0
 
     def __post_init__(self) -> None:
-        if self.fee_bps < 0 or self.slippage_bps < 0:
+        if isinstance(self.borrow_bps, Mapping):
+            object.__setattr__(self, "borrow_bps", dict(self.borrow_bps))
+            borrow = list(self.borrow_bps.values())
+        else:
+            borrow = [self.borrow_bps]
+        if min(self.fee_bps, self.slippage_bps, *borrow) < 0:
             raise ValueError("costs must be non-negative")
+
+    def __hash__(self) -> int:
+        borrow = self.borrow_bps
+        key = tuple(sorted(borrow.items())) if isinstance(borrow, Mapping) else borrow
+        return hash((self.fee_bps, self.slippage_bps, key))
 
     @property
     def rate(self) -> float:
@@ -99,11 +115,24 @@ class Result:
     """
 
     returns: pd.Series  # net daily returns
-    gross_returns: pd.Series
+    gross_returns: pd.Series  # before fees and slippage
     turnover: pd.Series  # sum of |weight change| traded at each open
     costs: pd.Series  # fraction of the open's value paid in fees and slippage
+    borrow: pd.Series  # fraction of the previous close's value paid to borrow its shorts
     weights: pd.DataFrame  # positions held from each day's open
     start: pd.Timestamp | None  # first date whose return follows a valid signal
+
+
+def _borrow_rate(costs: Costs, tickers: pd.Index, short: np.ndarray) -> np.ndarray:
+    """The fee a night on the value of a short in each of `tickers`; those marked in
+    `short` are shorted, so need a rate."""
+    borrow = costs.borrow_bps
+    if not isinstance(borrow, Mapping):
+        return np.full(len(tickers), borrow / 1e4 / ANNUALIZATION)
+    missing = [t for t, s in zip(tickers, short, strict=True) if s and t not in borrow]
+    if missing:
+        raise ValueError(f"no borrow rate for {missing[0]}, which the weights short")
+    return np.array([borrow.get(t, 0.0) / 1e4 / ANNUALIZATION for t in tickers])
 
 
 def _check_weights(weights: pd.DataFrame, prices: Prices) -> None:
@@ -129,8 +158,9 @@ def run(
     close's target, and the new positions earn the move to today's close.
     The overnight leg also pays the previous close's cash rate on the capital outside
     positions at that close, 1 minus their gross exposure, so neither a short's capital
-    nor its proceeds earn it (D051). A row with any NaN (warm-up) is flat, and
-    tickers without a column have zero weight.
+    nor its proceeds earn it (D051), and the shorts held at that close pay the borrow
+    fee on their value, a 252nd of the yearly rate (D056). A row with any NaN (warm-up)
+    is flat, and tickers without a column have zero weight.
     """
     _check_weights(weights, prices)
     valid = weights.notna().all(axis=1).to_numpy()
@@ -143,6 +173,7 @@ def run(
     # Only tickers that are ever held affect the result.
     active = np.flatnonzero((w_all != 0).any(axis=0))
     w = w_all[:, active]
+    borrow_rate = _borrow_rate(costs, tickers[active], (w < 0).any(axis=0))
     o = prices.open.to_numpy(dtype=np.float64)[:, active]
     c = prices.close.to_numpy(dtype=np.float64)[:, active]
     n, k = c.shape
@@ -169,7 +200,8 @@ def run(
         drifted = np.zeros((n, k))
         drifted[1:] = prev[1:] * (1 + r_id[:-1]) / f_id[:-1, None]
         idle = 1 - np.abs(drifted).sum(axis=1)
-        f_on = 1 + (drifted * r_on).sum(axis=1) + idle * night
+        borrow = (np.maximum(-drifted, 0.0) * borrow_rate).sum(axis=1)
+        f_on = 1 + (drifted * r_on).sum(axis=1) + idle * night - borrow
         at_open = drifted * (1 + r_on) / f_on[:, None]
     turnover = np.where(f_on > 0, np.abs(held - at_open).sum(axis=1), 0.0)
     cost = costs.rate * turnover
@@ -184,7 +216,7 @@ def run(
         day = int(np.argmax(ruin))
         net[day], gross[day] = -1.0, max(min(gross[day], 0.0), -1.0)
         net[day + 1 :] = gross[day + 1 :] = 0.0
-        turnover[day + 1 :] = cost[day + 1 :] = 0.0
+        turnover[day + 1 :] = cost[day + 1 :] = borrow[day + 1 :] = 0.0
         held[day + 1 :] = 0.0
 
     held_all = np.zeros((n, len(tickers)))
@@ -197,6 +229,7 @@ def run(
         gross_returns=pd.Series(gross[1:], index=index[1:], name="gross_returns"),
         turnover=pd.Series(turnover[1:], index=index[1:], name="turnover"),
         costs=pd.Series(cost[1:], index=index[1:], name="costs"),
+        borrow=pd.Series(borrow[1:], index=index[1:], name="borrow"),
         weights=pd.DataFrame(held_all[1:], index=index[1:], columns=tickers),
         start=start,
     )

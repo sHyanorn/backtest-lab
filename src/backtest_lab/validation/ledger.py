@@ -13,7 +13,7 @@ import pandas as pd
 
 from backtest_lab.engine.backtest import Costs
 from backtest_lab.strategies import STRATEGIES, StrategyRef
-from backtest_lab.validation.search import Grid, Param, Params, Trials
+from backtest_lab.validation.search import Grid, Param, Params, Trials, recorded_costs
 
 INDEX_FILE = "sweeps.jsonl"
 _REGISTERED = {cls: name for name, cls in STRATEGIES.items()}
@@ -211,6 +211,6 @@ class Ledger:
 def _sweep(line: Mapping[str, Any]) -> Sweep:
     """A sweep as its line in the index describes it."""
     grid = Grid.from_json(line["grid"])
-    keys = configurations(line["strategy"], grid, Costs(**line["costs"]), line["cash_rate"])
+    keys = configurations(line["strategy"], grid, recorded_costs(line["costs"]), line["cash_rate"])
     first, last = pd.Timestamp(line["start"]), pd.Timestamp(line["end"])
     return Sweep(str(line["id"]), keys, first, last, None)

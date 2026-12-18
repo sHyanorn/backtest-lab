@@ -178,11 +178,11 @@ class JobStore:
                 "SELECT id, request FROM jobs WHERE status = 'done' ORDER BY rowid"
             ).fetchall()
         for row in rows:
-            body = SweepRequest.model_validate_json(row["request"])
+            body = stored_request(row["request"])
             grid = Grid.of(body.axes, body.fixed, body.categorical)
             if not tickers & symbols(body.strategy, grid.params(), "ticker"):
                 continue
-            costs = Costs(body.costs.fee_bps, body.costs.slippage_bps)
+            costs = Costs(**body.costs.model_dump())
             keys = configurations(body.strategy, grid, costs, body.cash_rate)
             directory = self.directory(row["id"]) / TRIALS_DIR
             returns = Trials.load(directory).returns if directory.exists() else None
@@ -198,6 +198,16 @@ class JobStore:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+
+def stored_request(text: str) -> SweepRequest:
+    """A request as the store keeps it; one stored before shorts paid a borrow fee has
+    no rate, which is 0 (D056)."""
+    body = SweepRequest.model_validate_json(text)
+    if "borrow_bps" in body.costs.model_fields_set:
+        return body
+    costs = body.costs.model_copy(update={"borrow_bps": 0.0})
+    return body.model_copy(update={"costs": costs})
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from backtest_lab.data.store import write_parquet_atomic
-from backtest_lab.validation.demo import END, SEARCHES, SETTINGS, START, load_sample
+from backtest_lab.validation.demo import COSTS, END, SEARCHES, SETTINGS, START, load_sample
 from tests.factories import price_frame
 
 
@@ -20,6 +20,8 @@ def test_searches_match_the_pre_registration() -> None:
     assert dict(grids["momentum"].axes)["lookback"] == tuple(range(42, 379, 21))
     assert dict(grids["random_signal"].fixed) == {"ticker": "SPY", "hold": 5}
     assert all(dict(g.fixed)["ticker"] == "SPY" for g in grids.values())
+    # D014's costs, and no borrow fee, which D021 predates (D056)
+    assert asdict(COSTS) == {"fee_bps": 1.0, "slippage_bps": 5.0, "borrow_bps": 0.0}
     assert START.strftime("%Y-%m-%d") == "1993-01-29"
     assert END.strftime("%Y-%m-%d") == "2026-10-30"
     assert asdict(SETTINGS) == {

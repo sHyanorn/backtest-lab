@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from backtest_lab.data.store import connect, load_prices, raw_dir
-from backtest_lab.engine.backtest import Prices
+from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.report import Settings, build_report
 from backtest_lab.validation.search import Grid, run_grid
@@ -21,6 +21,8 @@ TICKER = "SPY"
 START = pd.Timestamp("1993-01-29")
 END = pd.Timestamp("2026-10-30")
 SETTINGS = Settings()  # D021 uses the defaults
+# D014's costs; D021 predates the borrow fee, so a rerun pays none (D056).
+COSTS = Costs(borrow_bps=0.0)
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,7 @@ def main(argv: list[str] | None = None) -> None:
     data = load_sample(args.data_dir)
     args.out.mkdir(parents=True, exist_ok=True)
     for search in SEARCHES:
-        trials = run_grid(search.strategy, search.grid, data, processes=args.processes)
+        trials = run_grid(search.strategy, search.grid, data, COSTS, processes=args.processes)
         report = build_report(trials, data, TICKER, SETTINGS)
         path = args.out / f"{search.name}.json"
         path.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")

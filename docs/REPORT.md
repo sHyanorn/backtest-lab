@@ -19,10 +19,10 @@ The credibility report is one JSON document per parameter search. It runs every 
 
 | Field | Content |
 |---|---|
-| `schema_version` | `"1.2"`. The registered demo reports are `"1.0"` (D032): one estimate of the independent trials, no `not_assessable` verdict (D041). Reports before 1.2 have no `cash_rate` and read as 0 (D052) |
+| `schema_version` | `"1.3"`. The registered demo reports are `"1.0"` (D032): one estimate of the independent trials, no `not_assessable` verdict (D041). Reports before 1.2 have no `cash_rate` and read as 0 (D052), and reports before 1.3 no `costs.borrow_bps`, which reads as 0 (D056) |
 | `strategy` | Registry name or class name, fixed parameters, grid axes and their values, number of trials |
 | `sample` | First and last date of the aligned trial returns, number of days, years ($T / 252$) |
-| `costs` | Fees and slippage in basis points per side (D014) |
+| `costs` | Fees and slippage in basis points per side (D014), and `borrow_bps`, the yearly fee on the value of shorts: one rate or a rate per ticker (D056) |
 | `cash_rate` | What capital outside positions earned each night, in the trials, the benchmark and walk-forward analysis alike: a daily rate, 0 for nothing, or the id of the series of daily rates, `"DGS3MO"` for the 3-month Treasury rate (D051, D052) |
 | `selected` | Trial with the highest Sharpe over the whole sample, its parameters and its Section 1 metrics |
 | `benchmark` | Buy and hold of one instrument over the same dates through the engine with the same costs, its metrics, and `difference` = selected minus benchmark for Sharpe, CAGR, maximum drawdown and volatility. A reference only: it takes no part in any verdict (D021) |

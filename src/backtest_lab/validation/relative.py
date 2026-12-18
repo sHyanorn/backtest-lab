@@ -81,8 +81,9 @@ class Variant:
         return MEAN_BLOCKS if self.decides else MEAN_BLOCKS[:1]
 
 
+# D043 predates the borrow fee, so its variants pay none (D056).
 def _bps(one_way: float) -> Costs:
-    return Costs(fee_bps=0.0, slippage_bps=one_way)
+    return Costs(fee_bps=0.0, slippage_bps=one_way, borrow_bps=0.0)
 
 
 FRENCH_VARIANTS = (
@@ -92,7 +93,7 @@ FRENCH_VARIANTS = (
     Variant("before_1960", _bps(FRENCH_COSTS_BPS[0]), before=SPLIT),
     Variant("from_1960", _bps(FRENCH_COSTS_BPS[0]), after=SPLIT),
 )
-YAHOO_VARIANTS = (Variant("decision", Costs(), decides=True),)
+YAHOO_VARIANTS = (Variant("decision", Costs(borrow_bps=0.0), decides=True),)
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,7 @@ const request: SweepRequest = {
   axes: { fast: [10, 20] },
   fixed: { ticker: 'SPY' },
   categorical: [],
-  costs: { fee_bps: 1, slippage_bps: 1 },
+  costs: { fee_bps: 1, slippage_bps: 1, borrow_bps: 25 },
 }
 
 function respond(body: BodyInit | null, init?: ResponseInit) {

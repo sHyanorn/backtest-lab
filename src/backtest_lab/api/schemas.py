@@ -20,6 +20,8 @@ type Value = StrictBool | StrictInt | StrictFloat | Annotated[str, StringConstra
 # What capital outside positions earns each night: a daily rate, or the 3-month Treasury
 # yield published by each close (D052).
 type CashRate = float | Literal["DGS3MO"]
+# The yearly fee on the value of a short: one rate, or a rate for each ticker shorted (D056).
+type BorrowBps = Annotated[float, Field(ge=0)] | dict[str, Annotated[float, Field(ge=0)]]
 
 
 class _Request(BaseModel):
@@ -33,6 +35,7 @@ class _Response(BaseModel):
 class CostsIn(_Request):
     fee_bps: float = Field(default=1.0, ge=0, le=1000)
     slippage_bps: float = Field(default=5.0, ge=0, le=1000)
+    borrow_bps: BorrowBps = 25.0
 
 
 class BacktestRequest(_Request):
@@ -74,6 +77,7 @@ class BacktestResponse(_Response):
     n_days: int
     metrics: rs.Metrics
     annual_turnover: float
+    annual_borrow: float  # fraction of capital paid a year to borrow shorts
     series: Curve
 
 

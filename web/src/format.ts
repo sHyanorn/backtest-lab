@@ -32,14 +32,27 @@ export function signed(text: string): string {
   return /^0(\.0+)?(%| |$)/.test(text) ? text : `+${text}`
 }
 
+// Fractional costs are shown as entered, so the badge never states a rounded value.
+const bps = (v: number) =>
+  Number.isInteger(v) ? num(v, 0) : num(v, 4).replace(/\.?0+$/, '')
+
 export function costText(costs: {
   fee_bps: number
   slippage_bps: number
 }): string {
-  // Fractional costs are shown as entered, so the badge never states a rounded value.
-  const bps = (v: number) =>
-    Number.isInteger(v) ? num(v, 0) : num(v, 4).replace(/\.?0+$/, '')
   return `${bps(costs.fee_bps)} bp fees + ${bps(costs.slippage_bps)} bps slippage per side`
+}
+
+/** The yearly fee on shorts, one rate or a rate per ticker (D056); reports before 1.3
+ * record none, which is no fee. */
+export function borrowText(rate: number | Record<string, number> = 0): string {
+  if (typeof rate === 'number') {
+    return rate === 0
+      ? 'Shorts pay no borrow fee'
+      : `Shorts pay ${bps(rate)} bps a year to borrow`
+  }
+  const rates = Object.entries(rate).map(([t, r]) => `${t} ${bps(r)}`)
+  return `Shorts pay ${rates.join(', ')} bps a year to borrow`
 }
 
 /** What capital outside positions earned each night (D052); reports before 1.2 record

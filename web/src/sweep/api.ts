@@ -28,7 +28,7 @@ export interface SweepRequest {
   categorical: string[]
   start?: string
   end?: string
-  costs: { fee_bps: number; slippage_bps: number }
+  costs: { fee_bps: number; slippage_bps: number; borrow_bps: number }
 }
 
 export interface SweepStatus {

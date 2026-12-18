@@ -228,6 +228,19 @@ def test_trials_record_the_cash_rate(tmp_path: Path) -> None:
     assert Trials.load(tmp_path / "DGS3MO").cash_rate == 0.0
 
 
+def test_trials_record_the_borrow_rate(tmp_path: Path) -> None:
+    data = synthetic_market(n=100)
+    for name, rate in (("number", 300.0), ("tickers", {"SPY": 300.0})):
+        trials = run_grid("ma_crossover", GRID, data, Costs(borrow_bps=rate), processes=1)
+        trials.save(tmp_path / name)
+        assert Trials.load(tmp_path / name).costs == Costs(borrow_bps=rate)
+    # Files written before shorts paid a borrow fee record none and read as 0.
+    meta = json.loads((tmp_path / "number" / META_FILE).read_text(encoding="utf-8"))
+    del meta["costs"]["borrow_bps"]
+    (tmp_path / "number" / META_FILE).write_text(json.dumps(meta), encoding="utf-8")
+    assert Trials.load(tmp_path / "number").costs == Costs(borrow_bps=0.0)
+
+
 @pytest.mark.parametrize("processes", [1, 2])
 def test_cancel_stops_the_search_and_its_workers(processes: int) -> None:
     grid = Grid.of({"seed": list(range(200))}, {"ticker": "SPY"}, categorical=["seed"])

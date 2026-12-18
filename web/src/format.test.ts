@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cashText, costText } from './format.ts'
+import { borrowText, cashText, costText } from './format.ts'
 
 describe('costText', () => {
   it('shows integer costs without decimals', () => {
@@ -51,5 +51,19 @@ describe('cashText', () => {
 
   it('names the series of rates', () => {
     expect(cashText('DGS3MO')).toBe('Cash earns the DGS3MO rate of each day')
+  })
+})
+
+describe('borrowText', () => {
+  it('reads a report without a borrow rate as no fee', () => {
+    expect(borrowText(undefined)).toBe('Shorts pay no borrow fee')
+    expect(borrowText(0)).toBe('Shorts pay no borrow fee')
+  })
+
+  it('states one rate or the rate of each ticker', () => {
+    expect(borrowText(25)).toBe('Shorts pay 25 bps a year to borrow')
+    expect(borrowText({ SPY: 25, GME: 3000.5 })).toBe(
+      'Shorts pay SPY 25, GME 3,000.5 bps a year to borrow',
+    )
   })
 })

@@ -95,6 +95,27 @@ describe('overview', () => {
       screen.getByText('Cash earns the DGS3MO rate of each day'),
     ).toBeTruthy()
   })
+
+  it('states what shorts paid to borrow', () => {
+    const report = load('momentum')
+    const { unmount } = render(
+      <Overview report={report} title="M" kind="Pre-registered" />,
+    )
+    expect(screen.getByText('Shorts pay no borrow fee')).toBeTruthy()
+    unmount()
+    render(
+      <Overview
+        report={{
+          ...report,
+          schema_version: '1.3',
+          costs: { ...report.costs, borrow_bps: 25 },
+        }}
+        title="M"
+        kind="Custom sweep"
+      />,
+    )
+    expect(screen.getByText('Shorts pay 25 bps a year to borrow')).toBeTruthy()
+  })
 })
 
 describe('check cards', () => {
