@@ -12,6 +12,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 - An install of main reports version 0.3.0.dev0, where it reported 0.2.0 though it holds changes 0.2.0 lacks
 - The 3-month and 10-year Treasury yields, DGS3MO and DGS10, come from the Treasury's daily par yield curve, which FRED copies, and start in 1990, so a cash rate at DGS3MO is refused before 1990-01-03 (D059, D060)
+- A backtest with orders steps day by day only through the days on which an order acts, with the same results, so a grid with orders takes 1.0 to 2.4 times as long as without, where it took 6.5 to 11 times (D061)
 
 ### Fixed
 

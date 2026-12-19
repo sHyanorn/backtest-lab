@@ -1,12 +1,17 @@
 """Limit and stop orders: a price on a target that fills it inside the next bar (D057)."""
 
+import sys
 from dataclasses import replace
+from types import FrameType
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from backtest_lab.engine import backtest
 from backtest_lab.engine.backtest import Costs, Orders, Prices, run
+from tests.factories import synthetic_market
 
 ZERO = Costs(fee_bps=0.0, slippage_bps=0.0, borrow_bps=0.0)
 DATES = pd.bdate_range("2024-01-02", periods=3).as_unit("us")
@@ -358,3 +363,34 @@ def test_a_target_without_an_open_is_refused_as_without_orders() -> None:
         run(_column([1, 1]), prices, ZERO)
     with pytest.raises(ValueError, match="position in A on 2024-01-03 without intraday prices"):
         run(_column([1, 1]), prices, ZERO, orders=Orders())
+
+
+def _lines_run(days: int) -> int:
+    """Lines of the engine's code run by a backtest of `days` days, long from day 5, whose
+    one order, a buy limit far below the entry day's bar, does not fill."""
+    prices = synthetic_market(days, seed=3).prices
+    close = prices.close
+    weights = pd.DataFrame(0.0, index=close.index, columns=close.columns)
+    weights.iloc[5:] = 1.0
+    limit = (close * 0.5).where(pd.Series(close.index == close.index[5], close.index), axis=0)
+    lines = 0
+
+    def trace(frame: FrameType, event: str, arg: Any) -> Any:
+        nonlocal lines
+        if frame.f_code.co_filename != backtest.__file__:
+            return None
+        lines += event == "line"
+        return trace
+
+    sys.settrace(trace)
+    try:
+        result = run(weights, prices, ZERO, orders=Orders(limit=limit))
+    finally:
+        sys.settrace(None)
+    assert result.weights.iloc[5:7, 0].to_list() == [0.0, 1.0]
+    return lines
+
+
+def test_days_no_order_acts_on_take_the_vectorized_path() -> None:
+    # The engine steps through the day the order acts on and the next, whatever the length.
+    assert _lines_run(3000) == _lines_run(300)

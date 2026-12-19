@@ -1,6 +1,7 @@
 """Vectorized daily backtest with next-open fills (see D013), and limit and stop orders
 filled inside the next bar (D057)."""
 
+import bisect
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -343,6 +344,78 @@ def _fill_prices(
     return buy, sell, blind
 
 
+def _market_days(
+    w: np.ndarray,
+    o: np.ndarray,
+    c: np.ndarray,
+    fills: tuple[np.ndarray, np.ndarray, np.ndarray],
+    night: np.ndarray,
+    borrow_rate: np.ndarray,
+    rate: float,
+    max_leverage: float,
+    tol: float,
+) -> tuple[np.ndarray, ...]:
+    """The step of `_run_orders` for every day at once, as if each were a market day, one
+    whose targets all fill at the open, that follows another: the weights it starts from
+    then depend only on the previous day's targets and prices.
+
+    Returns those weights, each day's factors and positions, and the days that are not
+    market days or that a step would refuse or end at. Sums run over the tickers in the
+    order the step adds them, so every value is the step's to the bit.
+    """
+    n, k = c.shape
+    buy, sell, blind = fills
+    target = np.zeros((n, k))
+    target[1:] = w[:-1]
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        filled = o == o  # the step's test of a fill at the open
+        # A position that does not fill is a zero carrying the sign of the last one filled.
+        last = pd.DataFrame(np.where(filled, target, np.nan)).ffill().fillna(0.0).to_numpy()
+        now = np.where(filled, target, np.copysign(0.0, last))
+        r = np.where(now != 0, c / o - 1, 0.0)
+        intraday = np.zeros(n)
+        for j in range(k):
+            intraday = intraday + np.where(now[:, j] != 0, now[:, j] * r[:, j], 0.0)
+        g = 1 + intraday
+        d = np.zeros((n, k))
+        d[2:] = now[1:-1] * (1 + r[1:-1]) / g[1:-1, None]
+
+        prev = np.empty_like(c)
+        prev[1:] = c[:-1]
+        prev[0] = np.nan
+        on = np.where(d != 0, o / prev - 1, 0.0)
+        earned, exposure, fee = np.zeros(n), np.zeros(n), np.zeros(n)
+        for j in range(k):
+            holding = d[:, j] != 0
+            earned = earned + np.where(holding, d[:, j] * on[:, j], 0.0)
+            exposure = exposure + np.where(holding, abs(d[:, j]), 0.0)
+            fee = fee - np.where(d[:, j] < 0, d[:, j] * borrow_rate[j], 0.0)
+        f = 1 + earned + (1 - exposure) * night - fee
+        a = d * (1 + on) / f[:, None]
+        traded = np.zeros(n)
+        for j in range(k):
+            traded = traded + np.where(filled[:, j], abs(target[:, j] - a[:, j]), 0.0)
+        kept = rate * traded
+        before, after = np.zeros(n), np.zeros(n)
+        for j in range(k):
+            before = before + abs(a[:, j]) / (1 - kept)
+            after = after + abs(now[:, j])
+        side = target - d
+        fill = np.where(side > 0, buy, np.where(side < 0, sell, o))
+        other = (
+            ((d != 0) & ~np.isfinite(on))
+            | ((side != 0) & ((fill != o) | blind))
+            | ((target != 0) & ~np.isfinite(o))
+            | ((a != 0) & filled & (o / o != 1))
+            | ~np.isfinite(a)
+            | ((now != 0) & ~np.isfinite(r))
+        ).any(axis=1)
+        other |= ~(f > 0) | ~np.isfinite(f) | ~(kept < 1) | ~(g > 0)
+        other |= after > np.maximum(max_leverage, before) + tol
+    other[0] = False
+    return d, f, fee, traded, kept, g, now, other
+
+
 def _run_orders(
     w: np.ndarray,
     o: np.ndarray,
@@ -355,24 +428,26 @@ def _run_orders(
     prices: Prices,
     active: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The factors of `run`, a day at a time, since whether a target fills depends on the
-    weights its order starts from.
+    """The factors of `run`, a day at a time where an order acts, since whether a target
+    fills depends on the weights its order starts from.
 
     A position whose weight at the open was a and that fills at price p was worth
     a(p/o - 1) more at the fill than at the open; it then trades to its target of the
     open's value after costs and earns c/p - 1. A position whose order does not fill keeps
     its shares, so a day whose fills would take gross exposure above `max_leverage` beside
-    such a position is refused. Plain floats, since numpy's overhead on a few tickers
-    dominates a day.
+    such a position is refused. Runs of market days that follow a market day take their
+    values from `_market_days`; the others are stepped in plain floats, since numpy's
+    overhead on a few tickers dominates a day.
     """
     n, k = c.shape
-    buy, sell, blind = (x.tolist() for x in fills)
-    opens, closes, targets = o.tolist(), c.tolist(), w.tolist()
+    buy, sell, blind = fills
+    market_d, f_on, borrow, turnover, cost, f_id, held, other = _market_days(
+        w, o, c, fills, night, borrow_rate, rate, max_leverage, LEVERAGE_TOL
+    )
+    f_on[0], borrow[0], turnover[0], cost[0], f_id[0] = 1.0, 0.0, 0.0, 0.0, 1.0
+    held[0] = 0.0
+    stops = np.flatnonzero(other).tolist()
     fee_rate, nights = borrow_rate.tolist(), night.tolist()
-    f_on, f_id = [1.0] * n, [1.0] * n
-    cost, turnover, borrow = [0.0] * n, [0.0] * n, [0.0] * n
-    held = [[0.0] * k for _ in range(n)]
-    d = [0.0] * k  # weights at the previous close
     tickers = range(k)
 
     def missing(j: int, t: int, what: str, lacking: str) -> ValueError:
@@ -381,8 +456,13 @@ def _run_orders(
             f"{prices.close.index[t]:%Y-%m-%d} without {lacking} prices"
         )
 
-    for t in range(1, n):
-        op, cl, prev, target = opens[t], closes[t], closes[t - 1], targets[t - 1]
+    def step(t: int, d: list[float]) -> list[float] | None:
+        """Day t from the weights `d` at the previous close; None where the run ends."""
+        f_on[t], borrow[t], turnover[t], cost[t], f_id[t] = 1.0, 0.0, 0.0, 0.0, 1.0
+        held[t] = 0.0
+        op, cl, prev = o[t].tolist(), c[t].tolist(), c[t - 1].tolist()
+        target = w[t - 1].tolist()
+        buys, sells, blinds = buy[t].tolist(), sell[t].tolist(), blind[t].tolist()
         on, earned, exposure, fee = [0.0] * k, 0.0, 0.0, 0.0
         for j in tickers:
             if d[j] != 0:
@@ -396,18 +476,18 @@ def _run_orders(
         f = 1 + earned + (1 - exposure) * nights[t] - fee
         f_on[t], borrow[t] = f, fee
         if f <= 0:
-            break
+            return None
         a, fill, gain, traded = [0.0] * k, [math.nan] * k, [1.0] * k, 0.0
         for j in tickers:
             a[j] = d[j] * (1 + on[j]) / f
             side = target[j] - d[j]
             if side > 0:
-                fill[j] = buy[t][j]
+                fill[j] = buys[j]
             elif side < 0:
-                fill[j] = sell[t][j]
+                fill[j] = sells[j]
             else:
                 fill[j] = op[j]
-            if side != 0 and blind[t][j]:
+            if side != 0 and blinds[j]:
                 raise missing(j, t, "order", "high and low")
             if target[j] != 0 and not math.isfinite(op[j]):
                 raise missing(j, t, "position", "intraday")
@@ -418,8 +498,8 @@ def _run_orders(
         turnover[t] = traded
         cost[t] = kept = rate * traded
         if kept >= 1:
-            break
-        now, intraday, moved, before, after = held[t], 0.0, 0.0, 0.0, 0.0
+            return None
+        now, intraday, moved, before, after = [0.0] * k, 0.0, 0.0, 0.0, 0.0
         r = [0.0] * k
         for j in tickers:
             filled = fill[j] == fill[j]
@@ -432,6 +512,7 @@ def _run_orders(
                     raise missing(j, t, "position", "intraday")
                 intraday += now[j] * r[j]
             moved += a[j] * (gain[j] - 1)
+        held[t] = now
         if after > max(max_leverage, before) + LEVERAGE_TOL:
             raise ValueError(
                 f"gross exposure above {max_leverage} on {prices.close.index[t]:%Y-%m-%d}, "
@@ -439,16 +520,27 @@ def _run_orders(
             )
         f_id[t] = g = 1 + intraday + moved / (1 - kept)
         if g <= 0:
+            return None
+        return [now[j] * (1 + r[j]) / g for j in tickers]
+
+    t, d = 1, [0.0] * k
+    while t < n:
+        # From a market day, every day up to the next other one takes the market values.
+        i = bisect.bisect_left(stops, t)
+        if i == len(stops):
             break
-        d = [now[j] * (1 + r[j]) / g for j in tickers]
-    return (
-        np.array(f_on),
-        np.array(cost),
-        np.array(f_id),
-        np.array(turnover),
-        np.array(borrow),
-        np.array(held, dtype=np.float64).reshape(n, k),
-    )
+        t = stops[i]
+        d = market_d[t].tolist()
+        while t < n:
+            stepped = step(t, d)
+            if stepped is None:
+                f_on[t + 1 :], borrow[t + 1 :], turnover[t + 1 :] = 1.0, 0.0, 0.0
+                cost[t + 1 :], f_id[t + 1 :], held[t + 1 :] = 0.0, 1.0, 0.0
+                return f_on, cost, f_id, turnover, borrow, held
+            d, t = stepped, t + 1
+            if t < n and np.array(d).tobytes() == market_d[t].tobytes():
+                break
+    return f_on, cost, f_id, turnover, borrow, held
 
 
 def _require_prices(
