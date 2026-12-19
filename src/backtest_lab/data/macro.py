@@ -1,8 +1,11 @@
-"""Macro series from FRED's keyless fredgraph CSV download, except those FRED copies
-from the Treasury's daily par yield curve, which come from the Treasury's CSV files (see
-D007, D010, D059)."""
+"""Macro series under FRED's ids from the sources FRED republishes, which need no key:
+the Federal Reserve Board's H.15 download for daily rates and version 1 of the BLS API
+for monthly ones (see D010, D062, D063)."""
 
+import functools
 import io
+import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -11,6 +14,7 @@ from collections.abc import Callable
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -22,12 +26,11 @@ from backtest_lab.data.quality import MACRO_MAX_AGE
 from backtest_lab.data.store import macro_file, write_parquet_atomic
 from backtest_lab.engine.metrics import ANNUALIZATION
 
-FREDGRAPH_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
-TREASURY_URL = (
-    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-    "daily-treasury-rates.csv/{year}/all?type=daily_treasury_yield_curve"
-    "&field_tdr_date_value={year}&page&_format=csv"
+H15_URL = (
+    "https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series={}"
+    "&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn"
 )
+BLS_URL = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
 USER_AGENT = "backtest-lab (+https://github.com/sHyanorn/backtest-lab)"
 
 
@@ -44,10 +47,18 @@ SERIES = {
     "UNRATE": Frequency.MONTHLY,  # unemployment rate
 }
 
-# Series fetched from the Treasury's par yield curve, which publishes them from 1990 in
-# one file a year, with the column of each (D059, D060)
-TREASURY_COLUMNS = {"DGS3MO": "3 Mo", "DGS10": "10 Yr"}
-TREASURY_FIRST_YEAR = 1990
+# The H.15 download of each daily series, its Treasury constant maturities or its daily
+# federal funds rate, and the column of the series there (D062)
+H15 = {
+    "DGS10": ("bf17364827e38702b42a58cf8eaa3f78", "RIFLGFCY10_N.B"),
+    "DGS3MO": ("bf17364827e38702b42a58cf8eaa3f78", "RIFLGFCM03_N.B"),
+    "DFF": ("c5025f4bbbed155a6f17c587772ed69e", "RIFSPFF_N.D"),
+}
+# The BLS id of each monthly series; version 1 of the API answers 10 years of up to 25
+# series a query and about 25 queries a day (D063)
+BLS = {"CPIAUCSL": "CUSR0000SA0", "UNRATE": "LNS14000000"}
+BLS_FIRST_YEAR = 1947
+BLS_YEARS = 10
 
 # Monthly releases published after the end of the following month, from ALFRED
 # vintages 1998-2026 (D010). October 2025 was never published and is absent.
@@ -117,15 +128,14 @@ def cash_rate(series_id: str, obs: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.
     return (newest["value"] / 100 / ANNUALIZATION).rename(series_id)
 
 
-def _observations(
-    series_id: str, dates: pd.DatetimeIndex, values: pd.Series, freq: Frequency
-) -> pd.DataFrame:
+def observations(series_id: str, dates: pd.DatetimeIndex, values: pd.Series) -> pd.DataFrame:
+    """A series' values on `dates`, each with the first date it can be used (D010)."""
     df = pd.DataFrame(
         {
             "series": series_id,
             "date": dates,
             "value": values.astype("float64").to_numpy(),
-            "available_date": available_dates(dates, freq),
+            "available_date": available_dates(dates, SERIES[series_id]),
         }
     )
     for (sid, obs), released in LATE_RELEASES.items():
@@ -134,36 +144,38 @@ def _observations(
     return df
 
 
-def parse(text: str, series_id: str, freq: Frequency) -> pd.DataFrame:
-    """Parse a fredgraph CSV; older files mark missing values with '.'."""
-    raw = pd.read_csv(io.StringIO(text), na_values=["."])
-    if list(raw.columns) != ["observation_date", series_id]:
+def parse_h15(text: str, series_id: str) -> pd.DataFrame:
+    """Parse a CSV of the H.15 download: five rows describing the series, a header of
+    'Time Period' and their codes, then a row a day, oldest first, with ND where a series
+    has no value."""
+    raw = pd.read_csv(io.StringIO(text), skiprows=5, na_values=["ND"])
+    column = H15[series_id][1]
+    if raw.columns[0] != "Time Period" or column not in raw.columns:
         raise ValueError(f"unexpected columns: {list(raw.columns)}")
-    raw = raw.dropna()
-    dates = pd.DatetimeIndex(pd.to_datetime(raw["observation_date"])).as_unit("us")
-    return _observations(series_id, dates, raw[series_id], freq)
+    raw = raw[["Time Period", column]].dropna()
+    dates = pd.DatetimeIndex(pd.to_datetime(raw["Time Period"], format="%Y-%m-%d"))
+    return observations(series_id, dates.as_unit("us"), raw[column])
 
 
-def parse_treasury(text: str, series_id: str) -> pd.DataFrame:
-    """Parse a year of the Treasury's par yield curve CSV: one row a day, newest first,
-    dated MM/DD/YYYY, with a column for each maturity and a blank cell for a missing
-    yield."""
-    raw = pd.read_csv(io.StringIO(text))
-    column = TREASURY_COLUMNS[series_id]
-    if raw.columns[0] != "Date" or column not in raw.columns:
-        raise ValueError(f"unexpected columns: {list(raw.columns)}")
-    raw = raw[["Date", column]].dropna()
-    dates = pd.to_datetime(raw["Date"], format="%m/%d/%Y")
-    raw = raw.assign(Date=dates).sort_values("Date")
-    return _observations(
-        series_id, pd.DatetimeIndex(raw["Date"]).as_unit("us"), raw[column], SERIES[series_id]
+def parse_bls(rows: list[dict[str, Any]], series_id: str) -> pd.DataFrame:
+    """Parse the rows of a series that the BLS API answers: a year, a period M01 to M12
+    for the months, and a value, which is '-' for a month never published."""
+    months = [r for r in rows if re.fullmatch(r"M(0[1-9]|1[0-2])", r["period"])]
+    raw = pd.DataFrame(
+        {
+            "date": pd.to_datetime([f"{r['year']}-{r['period'][1:]}-01" for r in months]),
+            "value": pd.to_numeric([r["value"] for r in months], errors="coerce"),
+        }
     )
+    raw = raw.dropna().sort_values("date")
+    return observations(series_id, pd.DatetimeIndex(raw["date"]).as_unit("us"), raw["value"])
 
 
-def _get(url: str, series_id: str) -> str:
-    """The body at `url`. A refusal fails at once: FRED refuses every request its cache
-    does not hold, so a retry cannot help (D059)."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+def _get(url: str, series_id: str, data: bytes | None = None) -> str:
+    """The body at `url`, posting `data` as JSON if given. A refusal (HTTP 403) fails at
+    once, since a retry within minutes is refused too (D062)."""
+    headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
+    request = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=60) as resp:
             body: bytes = resp.read()
@@ -175,31 +187,37 @@ def _get(url: str, series_id: str) -> str:
     return body.decode("utf-8")
 
 
-def treasury_year(series_id: str, year: int) -> pd.DataFrame:
-    """A year of a series from the Treasury's par yield curve. The current year has no
-    file (HTTP 404) until its first yields are published, and then no rows."""
-    try:
-        text = _get(TREASURY_URL.format(year=year), series_id)
-    except urllib.error.HTTPError as exc:
-        if exc.code != 404 or year != exchange_today().year:
-            raise
-        text = f'Date,"{TREASURY_COLUMNS[series_id]}"\n'
-    return parse_treasury(text, series_id)
+@functools.cache
+def _bls(start: int, end: int) -> dict[str, list[dict[str, Any]]]:
+    """The rows of every BLS series from year `start` to `end` in one query, which the
+    series share, since the API answers few queries a day. An answer that the day's
+    limit is reached fails at once."""
+    query = {"seriesid": list(BLS.values()), "startyear": str(start), "endyear": str(end)}
+    reply = json.loads(_get(BLS_URL, "BLS", json.dumps(query).encode()))
+    if reply["status"] != "REQUEST_SUCCEEDED":
+        message = " ".join(reply["message"])
+        if "daily threshold" in message:
+            raise FetchError("BLS", f"api.bls.gov answered its daily limit: {message}")
+        raise ValueError(f"api.bls.gov answered {reply['status']}: {message}")
+    return {s["seriesID"]: s["data"] for s in reply["Results"]["series"]}
 
 
 def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
     """Fetch and parse a series; an error page fails parsing and is retried (D012)."""
-    if series_id in TREASURY_COLUMNS:
-        years = range(TREASURY_FIRST_YEAR, exchange_today().year + 1)
-        frames = [
-            with_retries(partial(treasury_year, series_id, year), series_id, sleep=sleep)
-            for year in years
-        ]
-        return pd.concat(frames, ignore_index=True)
-    url = FREDGRAPH_URL.format(series_id)
-    return with_retries(
-        lambda: parse(_get(url, series_id), series_id, SERIES[series_id]), series_id, sleep=sleep
-    )
+    if series_id in H15:
+        url = H15_URL.format(H15[series_id][0])
+        return with_retries(
+            lambda: parse_h15(_get(url, series_id), series_id), series_id, sleep=sleep
+        )
+    last = exchange_today().year
+    rows: list[dict[str, Any]] = []
+    for start in range(BLS_FIRST_YEAR, last + 1, BLS_YEARS):
+        query = partial(_bls, start, min(start + BLS_YEARS - 1, last))
+        try:
+            rows += with_retries(query, series_id, sleep=sleep)[BLS[series_id]]
+        except FetchError as exc:
+            raise FetchError(series_id, exc.reason) from exc
+    return parse_bls(rows, series_id)
 
 
 def update_series(series_id: str, root: Path) -> None:

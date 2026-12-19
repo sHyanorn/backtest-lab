@@ -1,17 +1,36 @@
 import io
+import json
 import urllib.error
 import urllib.parse
 import urllib.request
 from email.message import Message
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
 
 from backtest_lab.data import macro
 from backtest_lab.data.fetch import FetchError
-from backtest_lab.data.macro import Frequency, cash_rate, parse
+from backtest_lab.data.macro import cash_rate, observations
 from backtest_lab.data.prices import exchange_today
+
+FIXTURES = Path(__file__).parent / "macro"
+
+
+def fred(text: str, series_id: str) -> pd.DataFrame:
+    """Observations from rows laid out as FRED's CSV: observation_date and the series,
+    with '.' or nothing where it has no value, after any lines that start with #."""
+    raw = pd.read_csv(io.StringIO(text), na_values=["."], comment="#").dropna()
+    assert list(raw.columns) == ["observation_date", series_id]
+    dates = pd.DatetimeIndex(pd.to_datetime(raw["observation_date"])).as_unit("us")
+    return observations(series_id, dates, raw[series_id])
+
+
+@pytest.fixture(autouse=True)
+def _no_cached_bls_queries() -> None:
+    macro._bls.cache_clear()
+
 
 DAILY_CSV = """observation_date,DGS10
 2024-03-28,4.20
@@ -27,7 +46,7 @@ MONTHLY_CSV = """observation_date,UNRATE
 
 
 def test_daily_values_are_available_next_business_day() -> None:
-    df = parse(DAILY_CSV, "DGS10", Frequency.DAILY)
+    df = fred(DAILY_CSV, "DGS10")
     assert list(df["date"].dt.strftime("%Y-%m-%d")) == ["2024-03-28", "2024-04-01"]
     assert list(df["available_date"].dt.strftime("%Y-%m-%d")) == ["2024-03-29", "2024-04-02"]
     assert list(df["value"]) == [4.20, 4.33]
@@ -36,31 +55,31 @@ def test_daily_values_are_available_next_business_day() -> None:
 
 def test_daily_values_skip_fed_holidays() -> None:
     csv = "observation_date,DGS10\n2024-11-08,4.31\n2024-10-11,4.10\n"
-    df = parse(csv, "DGS10", Frequency.DAILY)
+    df = fred(csv, "DGS10")
     # 2024-11-11 (Veterans Day) and 2024-10-14 (Columbus Day): Fed closed, stocks open
     assert list(df["available_date"].dt.strftime("%Y-%m-%d")) == ["2024-11-12", "2024-10-15"]
 
 
 def test_monthly_values_are_available_at_end_of_next_month() -> None:
-    df = parse(MONTHLY_CSV, "UNRATE", Frequency.MONTHLY)
+    df = fred(MONTHLY_CSV, "UNRATE")
     assert list(df["date"].dt.strftime("%Y-%m-%d")) == ["2024-01-01", "2024-12-01"]
     assert list(df["available_date"].dt.strftime("%Y-%m-%d")) == ["2024-02-29", "2025-01-31"]
 
 
 def test_late_release_uses_actual_release_date() -> None:
     csv = "observation_date,UNRATE\n2025-08-01,4.3\n2025-09-01,4.4\n"
-    df = parse(csv, "UNRATE", Frequency.MONTHLY)
+    df = fred(csv, "UNRATE")
     assert list(df["available_date"].dt.strftime("%Y-%m-%d")) == ["2025-09-30", "2025-11-20"]
 
 
 def test_dates_match_price_date_type() -> None:
-    df = parse(DAILY_CSV, "DGS10", Frequency.DAILY)
+    df = macro.parse_h15((FIXTURES / "h15-treasury.csv").read_text(encoding="utf-8"), "DGS10")
     assert df["date"].dtype == pd.DatetimeIndex([], dtype="datetime64[us]").dtype
 
 
 def test_rejects_unexpected_layout() -> None:
     with pytest.raises(ValueError, match="unexpected columns"):
-        parse("<html>error</html>", "DGS10", Frequency.DAILY)
+        macro.parse_h15("<html>\n" * 8, "DGS10")
 
 
 # Columbus Day, 2024-10-14, has no value and the Fed is closed.
@@ -75,7 +94,7 @@ CASH_CSV = """observation_date,DGS3MO
 
 
 def test_the_cash_rate_is_the_yield_published_by_each_close() -> None:
-    obs = parse(CASH_CSV, "DGS3MO", Frequency.DAILY)
+    obs = fred(CASH_CSV, "DGS3MO")
     rate = cash_rate("DGS3MO", obs, pd.bdate_range("2024-10-10", "2024-10-23").as_unit("us"))
     # Each value is published the next Fed business day, so the one for 10-11 on 10-15,
     # and the newest one published carries forward until the next.
@@ -85,7 +104,7 @@ def test_the_cash_rate_is_the_yield_published_by_each_close() -> None:
 
 
 def test_the_cash_rate_refuses_dates_the_cache_does_not_cover() -> None:
-    obs = parse(CASH_CSV, "DGS3MO", Frequency.DAILY)
+    obs = fred(CASH_CSV, "DGS3MO")
     # Nothing is published by 2024-10-09, and no later value is filled backward.
     with pytest.raises(ValueError, match="no DGS3MO value from the 7 days before 2024-10-09"):
         cash_rate("DGS3MO", obs, pd.bdate_range("2024-10-09", "2024-10-23").as_unit("us"))
@@ -94,45 +113,57 @@ def test_the_cash_rate_refuses_dates_the_cache_does_not_cover() -> None:
         cash_rate("DGS3MO", obs, pd.bdate_range("2024-10-10", "2024-10-25").as_unit("us"))
 
 
-class FakeFred:
-    """Stands in for urlopen: raises `errors` in turn, then serves DFF_CSV."""
+def _http_error(code: int, reason: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.test", code, reason, Message(), None)
+
+
+class FakeSources:
+    """Stands in for urlopen: raises `errors` in turn, then serves the H.15 files in
+    tests/data/macro, from 2024-12-16 to 2025-01-10, and BLS answers to queries of both
+    series, which have rows from October 1969 to March 1970 or none."""
 
     def __init__(self, *errors: Exception) -> None:
         self.errors = list(errors)
         self.requests: list[urllib.request.Request] = []
+        self.queries: list[dict[str, Any]] = []
 
     def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         self.requests.append(request)
         if self.errors:
             raise self.errors.pop(0)
-        return io.BytesIO(DFF_CSV.encode())
-
-
-DFF_CSV = DAILY_CSV.replace("DGS10", "DFF")
-
-
-def _http_error(code: int, reason: str) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError("https://example.test", code, reason, Message(), None)
+        url = request.full_url
+        if url.startswith("https://www.federalreserve.gov/datadownload/"):
+            package = "fedfunds" if "c5025f4bbbed155a6f17c587772ed69e" in url else "treasury"
+            return io.BytesIO((FIXTURES / f"h15-{package}.csv").read_bytes())
+        assert url == macro.BLS_URL
+        assert isinstance(request.data, bytes)
+        query = json.loads(request.data)
+        self.queries.append(query)
+        if query["startyear"] <= "1969" <= query["endyear"]:
+            return io.BytesIO((FIXTURES / "bls-1967-1976.json").read_bytes())
+        series = [{"seriesID": sid, "data": []} for sid in query["seriesid"]]
+        reply = {"status": "REQUEST_SUCCEEDED", "message": [], "Results": {"series": series}}
+        return io.BytesIO(json.dumps(reply).encode())
 
 
 def test_download_retries_an_error_then_parses(monkeypatch: pytest.MonkeyPatch) -> None:
-    fred = FakeFred(_http_error(503, "Service Unavailable"), urllib.error.URLError("timed out"))
-    monkeypatch.setattr(urllib.request, "urlopen", fred)
+    fake = FakeSources(_http_error(503, "Service Unavailable"), urllib.error.URLError("timed out"))
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
     delays: list[float] = []
     df = macro.download("DFF", sleep=delays.append)
-    assert [r.get_header("User-agent") for r in fred.requests] == [macro.USER_AGENT] * 3
-    assert list(df["value"]) == [4.20, 4.33]
+    assert [r.get_header("User-agent") for r in fake.requests] == [macro.USER_AGENT] * 3
+    assert list(df["value"].iloc[:4]) == [4.58, 4.58, 4.58, 4.33]
     assert delays == [2.0, 4.0]
 
 
 @pytest.mark.parametrize(
-    ("series_id", "host"), [("DFF", "fred.stlouisfed.org"), ("DGS3MO", "home.treasury.gov")]
+    ("series_id", "host"), [("DFF", "www.federalreserve.gov"), ("UNRATE", "api.bls.gov")]
 )
 def test_a_refusal_fails_at_once_naming_the_series_and_source(
     monkeypatch: pytest.MonkeyPatch, series_id: str, host: str
 ) -> None:
-    # FRED refuses every request its cache does not hold, so a retry cannot help (D059).
-    fake = FakeFred(_http_error(403, "Forbidden"))
+    # A refused request is refused again for minutes, so a retry cannot help (D062).
+    fake = FakeSources(_http_error(403, "Forbidden"))
     monkeypatch.setattr(urllib.request, "urlopen", fake)
     delays: list[float] = []
     with pytest.raises(FetchError) as info:
@@ -144,59 +175,72 @@ def test_a_refusal_fails_at_once_naming_the_series_and_source(
     assert delays == []
 
 
-TREASURY = Path(__file__).parent / "treasury"
-
-
-class FakeTreasury:
-    """Stands in for urlopen with the par yield curve files in tests/data/treasury, from
-    2024-12-16 to 2025-01-10. Other past years have no rows, and the current year has no
-    file before its first yields are published (HTTP 404)."""
-
-    def __init__(self) -> None:
-        self.years: list[int] = []
-
-    def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
-        url = request.full_url
-        assert url.startswith("https://home.treasury.gov/")
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
-        year = int(query["field_tdr_date_value"][0])
-        self.years.append(year)
-        if year == exchange_today().year:
-            raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
-        path = TREASURY / f"{year}.csv"
-        return io.BytesIO(path.read_bytes() if path.exists() else b'Date,"3 Mo","10 Yr"\n')
-
-
-@pytest.mark.parametrize("series_id", ["DGS3MO", "DGS10"])
-def test_the_treasury_yields_equal_fred(monkeypatch: pytest.MonkeyPatch, series_id: str) -> None:
-    treasury = FakeTreasury()
-    monkeypatch.setattr(urllib.request, "urlopen", treasury)
-    delays: list[float] = []
-    df = macro.download(series_id, sleep=delays.append)
-    assert treasury.years == list(range(1990, exchange_today().year + 1))
-    assert delays == []
+@pytest.mark.parametrize("series_id", ["DGS3MO", "DGS10", "DFF"])
+def test_the_h15_rates_equal_fred(monkeypatch: pytest.MonkeyPatch, series_id: str) -> None:
+    monkeypatch.setattr(urllib.request, "urlopen", FakeSources())
+    df = macro.download(series_id)
     # The same dates, values and publication dates as FRED's, over Christmas, New Year's
-    # Day and the turn of the year.
-    fred = (TREASURY / f"fred-{series_id}.csv").read_text(encoding="utf-8").split("\n", 2)[2]
-    pd.testing.assert_frame_equal(df, parse(fred, series_id, Frequency.DAILY))
-    assert df["available_date"].iloc[[6, 10]].dt.strftime("%Y-%m-%d").to_list() == [
-        "2024-12-26",
-        "2025-01-02",
+    # Day and the turn of the year; DFF has a value for every day, holidays included.
+    rows = (FIXTURES / f"fred-{series_id}.csv").read_text(encoding="utf-8")
+    pd.testing.assert_frame_equal(df, fred(rows, series_id))
+    assert len(df) == (26 if series_id == "DFF" else 18)
+
+
+def test_the_bls_series_equal_fred_and_share_their_queries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeSources()
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    for series_id in ("CPIAUCSL", "UNRATE"):
+        df = macro.download(series_id)
+        # The same months, values and publication dates as FRED's (D010).
+        rows = (FIXTURES / f"fred-{series_id}.csv").read_text(encoding="utf-8")
+        pd.testing.assert_frame_equal(df, fred(rows, series_id))
+    # One query for each 10 years from 1947, each for both series.
+    last = exchange_today().year
+    assert [(q["startyear"], q["endyear"]) for q in fake.queries] == [
+        (str(y), str(min(y + 9, last))) for y in range(1947, last + 1, 10)
     ]
+    assert all(q["seriesid"] == ["CUSR0000SA0", "LNS14000000"] for q in fake.queries)
+
+
+def test_a_bls_month_never_published_has_no_row() -> None:
+    # data.bls.gov shows October 2025, lost to the lapse in appropriations, as '-'.
+    rows = [
+        {"year": "2025", "period": "M11", "value": "4.5"},
+        {"year": "2025", "period": "M10", "value": "-"},
+        {"year": "2025", "period": "M09", "value": "4.4"},
+    ]
+    df = macro.parse_bls(rows, "UNRATE")
+    assert list(df["date"].dt.strftime("%Y-%m")) == ["2025-09", "2025-11"]
+    assert list(df["available_date"].dt.strftime("%Y-%m-%d")) == ["2025-11-20", "2025-12-31"]
+
+
+def test_the_bls_daily_limit_fails_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    limit = (FIXTURES / "bls-limit.json").read_bytes()
+    requests: list[urllib.request.Request] = []
+
+    def refuse(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        requests.append(request)
+        return io.BytesIO(limit)
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    delays: list[float] = []
+    with pytest.raises(FetchError) as info:
+        macro.download("CPIAUCSL", sleep=delays.append)
+    assert info.value.source == "CPIAUCSL"
+    assert info.value.reason.startswith("api.bls.gov answered its daily limit: Request could")
+    assert len(requests) == 1
+    assert delays == []
 
 
 @pytest.mark.network
 def test_download_dff() -> None:
-    from backtest_lab.data.macro import download
-
-    df = download("DFF")
+    df = macro.download("DFF")
     assert df["date"].min() == pd.Timestamp("1954-07-01")
 
 
 @pytest.mark.network
-def test_treasury_year() -> None:
-    df = macro.treasury_year("DGS3MO", 2024)
-    assert len(df) == 250
-    first_last = df["date"].iloc[[0, -1]].dt.strftime("%Y-%m-%d").to_list()
-    assert first_last == ["2024-01-02", "2024-12-31"]
-    assert df["value"].iloc[[0, -1]].to_list() == [5.46, 4.37]
+def test_a_bls_query() -> None:
+    rows = macro._bls(2015, 2024)
+    assert {sid: len(r) for sid, r in rows.items()} == {"CUSR0000SA0": 120, "LNS14000000": 120}

@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from backtest_lab.data.macro import Frequency, parse
+from backtest_lab.data.macro import observations
 from backtest_lab.data.store import (
     connect,
     load_prices,
@@ -21,8 +21,9 @@ def root(tmp_path: Path) -> Path:
         df = price_frame(n=10, seed=i).reset_index()
         df.insert(0, "ticker", ticker)
         write_parquet_atomic(df, tmp_path / "prices" / f"{ticker}.parquet")
-    csv = "observation_date,DGS10\n2024-01-02,4.0\n2024-01-03,4.1\n"
-    write_parquet_atomic(parse(csv, "DGS10", Frequency.DAILY), tmp_path / "macro" / "DGS10.parquet")
+    dates = pd.DatetimeIndex(["2024-01-02", "2024-01-03"]).as_unit("us")
+    rates = observations("DGS10", dates, pd.Series([4.0, 4.1]))
+    write_parquet_atomic(rates, tmp_path / "macro" / "DGS10.parquet")
     return tmp_path
 
 

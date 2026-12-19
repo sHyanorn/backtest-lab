@@ -1,0 +1,127 @@
+{
+ "status": "REQUEST_SUCCEEDED",
+ "responseTime": 31,
+ "message": [],
+ "Results": {
+  "series": [
+   {
+    "seriesID": "CUSR0000SA0",
+    "data": [
+     {
+      "year": "1970",
+      "period": "M03",
+      "periodName": "March",
+      "value": "38.30",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1970",
+      "period": "M02",
+      "periodName": "February",
+      "value": "38.10",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1970",
+      "period": "M01",
+      "periodName": "January",
+      "value": "37.90",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1969",
+      "period": "M12",
+      "periodName": "December",
+      "value": "37.70",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1969",
+      "period": "M11",
+      "periodName": "November",
+      "value": "37.50",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1969",
+      "period": "M10",
+      "periodName": "October",
+      "value": "37.30",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "LNS14000000",
+    "data": [
+     {
+      "year": "1970",
+      "period": "M03",
+      "periodName": "March",
+      "value": "4.4",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1970",
+      "period": "M02",
+      "periodName": "February",
+      "value": "4.2",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1970",
+      "period": "M01",
+      "periodName": "January",
+      "value": "3.9",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1969",
+      "period": "M12",
+      "periodName": "December",
+      "value": "3.5",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1969",
+      "period": "M11",
+      "periodName": "November",
+      "value": "3.5",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "1969",
+      "period": "M10",
+      "periodName": "October",
+      "value": "3.7",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

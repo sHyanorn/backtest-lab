@@ -1,0 +1,26 @@
+"Series Description","Market yield on U.S. Treasury securities at 1-month   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 3-month   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 6-month   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 1-year   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 2-year   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 3-year   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 5-year   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 7-year   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 10-year   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 20-year   constant maturity, quoted on investment basis","Market yield on U.S. Treasury securities at 30-year   constant maturity, quoted on investment basis"
+"Unit:","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year","Percent:_Per_Year"
+"Multiplier:","1","1","1","1","1","1","1","1","1","1","1"
+"Currency:","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA","NA"
+"Unique Identifier: ","H15/H15/RIFLGFCM01_N.B","H15/H15/RIFLGFCM03_N.B","H15/H15/RIFLGFCM06_N.B","H15/H15/RIFLGFCY01_N.B","H15/H15/RIFLGFCY02_N.B","H15/H15/RIFLGFCY03_N.B","H15/H15/RIFLGFCY05_N.B","H15/H15/RIFLGFCY07_N.B","H15/H15/RIFLGFCY10_N.B","H15/H15/RIFLGFCY20_N.B","H15/H15/RIFLGFCY30_N.B"
+"Time Period","RIFLGFCM01_N.B","RIFLGFCM03_N.B","RIFLGFCM06_N.B","RIFLGFCY01_N.B","RIFLGFCY02_N.B","RIFLGFCY03_N.B","RIFLGFCY05_N.B","RIFLGFCY07_N.B","RIFLGFCY10_N.B","RIFLGFCY20_N.B","RIFLGFCY30_N.B"
+2024-12-16,4.43,4.37,4.30,4.24,4.25,4.22,4.25,4.32,4.39,4.68,4.60
+2024-12-17,4.46,4.38,4.30,4.25,4.25,4.22,4.26,4.33,4.40,4.68,4.59
+2024-12-18,4.44,4.36,4.30,4.30,4.35,4.35,4.40,4.45,4.50,4.74,4.65
+2024-12-19,4.42,4.35,4.29,4.28,4.32,4.35,4.43,4.51,4.57,4.82,4.74
+2024-12-20,4.43,4.34,4.29,4.27,4.30,4.32,4.37,4.45,4.52,4.79,4.72
+2024-12-23,4.44,4.36,4.30,4.26,4.30,4.36,4.44,4.52,4.59,4.85,4.78
+2024-12-24,4.44,4.40,4.30,4.24,4.29,4.36,4.43,4.52,4.59,4.84,4.76
+2024-12-25,ND,ND,ND,ND,ND,ND,ND,ND,ND,ND,ND
+2024-12-26,4.45,4.35,4.31,4.23,4.30,4.35,4.42,4.49,4.58,4.83,4.76
+2024-12-27,4.44,4.31,4.29,4.20,4.31,4.36,4.45,4.53,4.62,4.89,4.82
+2024-12-30,4.43,4.37,4.25,4.17,4.24,4.29,4.37,4.46,4.55,4.84,4.77
+2024-12-31,4.40,4.37,4.24,4.16,4.25,4.27,4.38,4.48,4.58,4.86,4.78
+2025-01-01,ND,ND,ND,ND,ND,ND,ND,ND,ND,ND,ND
+2025-01-02,4.45,4.36,4.25,4.17,4.25,4.29,4.38,4.47,4.57,4.86,4.79
+2025-01-03,4.44,4.34,4.25,4.18,4.28,4.32,4.41,4.51,4.60,4.88,4.82
+2025-01-06,4.43,4.35,4.24,4.17,4.28,4.30,4.42,4.52,4.62,4.91,4.85
+2025-01-07,4.42,4.35,4.24,4.19,4.30,4.33,4.46,4.57,4.67,4.97,4.91
+2025-01-08,4.41,4.35,4.25,4.19,4.28,4.31,4.45,4.56,4.67,4.97,4.91
+2025-01-09,4.44,4.35,4.24,4.16,4.27,4.31,4.46,4.57,4.68,4.98,4.92
+2025-01-10,4.42,4.36,4.27,4.25,4.40,4.46,4.59,4.70,4.77,5.04,4.96

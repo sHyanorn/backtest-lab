@@ -434,3 +434,15 @@
 - With orders, the engine stepped through every day in Python (D057), so a 500-setting grid of `AboveAverage` with its entry limit on 34 years of bars took 6.5 to 11 times as long as without orders
 - A market day, one whose targets all fill at the open, ends at weights that depend only on its targets and prices, so after a market day the next one is known without stepping. The engine now computes every day as a market day with numpy, adding over the tickers in the order the step adds them, and steps only through the days on which an order acts or a step would refuse or end, and through each day after those until the weights match the market day's again
 - Results are the same bits as before on that grid and on 10,000 random markets with longs, shorts, leverage, late listings, missing opens, highs and lows, cash rates, borrow fees and ruin; the grid with orders takes 1.0 to 2.4 times as long as without
+
+## D062 The daily rates from the Federal Reserve Board's H.15 download
+- Date: 2026-12-19
+- In the data runs after D060, 50547537499 and 50547983256, FRED refused DGS10, DFF, CPIAUCSL and UNRATE from GitHub's runners, and its API needs a key, which is an account of the owner's. The Treasury's files of D059 and D060 start in 1990
+- DGS3MO, DGS10 and DFF now come from the Board's H.15 download, the release FRED republishes under those ids: its package of Treasury constant maturities (RIFLGFCM03_N.B, RIFLGFCY10_N.B) and its daily federal funds rate (RIFSPFF_N.D), which has a value for every calendar day as DFF does. Against ALFRED's vintage of 2026-12-18 they agree to the digit on all 11,323, 16,225 and 26,468 days, from 1981-09-01, 1962-01-02 and 1954-07-01, so a cash rate at DGS3MO is again available from 1981-09-02
+- This replaces D059 and D060. Their rules stay: each value is used from the next Fed business day (D010), a daily series is stale after 7 days (D011), the cash rate follows D052, and a 403 fails at once
+
+## D063 The monthly series from the BLS API
+- Date: 2026-12-19
+- FRED's CPIAUCSL and UNRATE are the BLS series CUSR0000SA0 and LNS14000000. Version 1 of the BLS API serves them without a key, 10 years of up to 25 series a query and about 25 queries a day from one address; the BLS flat files answer 403 to scripts
+- The update asks for both series in each query, one query per 10 years from 1947 to the current year, 8 in 2026, so one address can run it about three times a day; when the API answers that the day's queries are used up, it fails at once, naming the limit. A month the BLS never published, such as October 2025, has no row
+- The values agree with ALFRED's vintages, CPIAUCSL of 2026-12-10 and UNRATE of 2026-12-04, on all 958 and 946 months as data.bls.gov shows them, and the API's rows for 1947 to 1956 and 1967 to 1976 equal both. Release dates still come from D010's rule and its late releases, so they do not change

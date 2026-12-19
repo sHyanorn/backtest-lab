@@ -11,12 +11,12 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 ### Changed
 
 - An install of main reports version 0.3.0.dev0, where it reported 0.2.0 though it holds changes 0.2.0 lacks
-- The 3-month and 10-year Treasury yields, DGS3MO and DGS10, come from the Treasury's daily par yield curve, which FRED copies, and start in 1990, so a cash rate at DGS3MO is refused before 1990-01-03 (D059, D060)
+- Macro series come from the sources FRED republishes, which need no key: DGS3MO, DGS10 and DFF from the Federal Reserve Board's H.15 download, and CPIAUCSL and UNRATE from version 1 of the BLS API, with FRED's values and publication dates (D062, D063)
 - A backtest with orders steps day by day only through the days on which an order acts, with the same results, so a grid with orders takes 1.0 to 2.4 times as long as without, where it took 6.5 to 11 times (D061)
 
 ### Fixed
 
-- The data update fails at once, naming the series and the host, when a download answers 403, as FRED does to any request its cache does not hold; other errors are retried for 30 s, and requests name the project in their user agent (D058, D059)
+- The data update fails at once, naming the series and the host, when a download answers 403 or the BLS API answers that its daily limit is reached; other errors are retried for 30 s, and requests name the project in their user agent (D058, D062, D063)
 
 ## [0.2.0] - 2026-12-19
 
