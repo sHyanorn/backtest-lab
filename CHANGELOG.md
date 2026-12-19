@@ -10,6 +10,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ### Changed
 
+- An install of main reports version 0.3.0.dev0, where it reported 0.2.0 though it holds changes 0.2.0 lacks
 - The 3-month Treasury yield, DGS3MO, comes from the Treasury's daily par yield curve, which FRED copies, and starts in 1990, so a cash rate at DGS3MO is refused before 1990-01-03 (D059)
 
 ### Fixed
