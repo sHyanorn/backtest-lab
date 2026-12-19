@@ -7,9 +7,9 @@ from fractions import Fraction
 import numpy as np
 import pandas as pd
 
-from backtest_lab.engine.backtest import run
+from backtest_lab.engine.backtest import Orders, run
 from backtest_lab.engine.metrics import ANNUALIZATION, sharpe
-from backtest_lab.strategies import MarketData, strategy_class
+from backtest_lab.strategies import MarketData, strategy_class, strategy_orders
 from backtest_lab.validation.search import Trials
 from backtest_lab.validation.selection import best_trial
 
@@ -103,8 +103,9 @@ def walk_forward(
 ) -> WalkForward:
     """Re-select on each IS window and trade the selection on the next OOS window.
 
-    The selected trials' target weights are stitched into one series and run
-    through the engine once, so parameter switches pay trading costs.
+    The selected trials' target weights, and their limit and stop prices, are stitched
+    into one series and run through the engine once, so parameter switches pay trading
+    costs.
     """
     x = trials.returns.to_numpy(dtype=np.float64)
     dates = trials.returns.index
@@ -118,15 +119,25 @@ def walk_forward(
 
     picks = [best_trial(x[s:e]) for s, e, _ in bounds]
     cls = strategy_class(trials.strategy)
-    weights = {i: cls(**trials.params[i]).weights(data) for i in set(picks)}
+    strategies = {i: cls(**trials.params[i]) for i in set(picks)}
+    weights = {i: s.weights(data) for i, s in strategies.items()}
+    orders = {i: strategy_orders(s, data) or Orders() for i, s in strategies.items()}
+    for frame in (p for o in orders.values() for p in (o.limit, o.stop) if p is not None):
+        if not frame.index.equals(price_dates):
+            raise ValueError("orders must have one row per price date")
     columns = list(dict.fromkeys(c for w in weights.values() for c in w.columns))
     targets = pd.DataFrame(np.nan, index=price_dates, columns=columns)
+    limit, stop = targets.copy(), targets.copy()
     for (_, e, end), i in zip(bounds, picks, strict=True):
         # The return of OOS day d comes from the target set at the previous close.
         rows = pos[e:end] - 1
         frame = weights[i].reindex(columns=columns, fill_value=0.0)
         targets.iloc[rows] = frame.iloc[rows].to_numpy()
-    result = run(targets, data.prices, trials.costs)
+        for stitched, prices in ((limit, orders[i].limit), (stop, orders[i].stop)):
+            if prices is not None:
+                stitched.iloc[rows] = prices.reindex(columns=columns).iloc[rows].to_numpy()
+    stated = any(o.limit is not None or o.stop is not None for o in orders.values())
+    result = run(targets, data.prices, trials.costs, orders=Orders(limit, stop) if stated else None)
     # Rows of the stitched OOS series, half-open
     oos_start, oos_stop = bounds[0][1], bounds[-1][2]
     oos = result.returns.loc[dates[oos_start:oos_stop]]

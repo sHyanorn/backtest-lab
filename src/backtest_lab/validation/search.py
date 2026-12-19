@@ -23,8 +23,14 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from backtest_lab.engine.backtest import Costs, run
-from backtest_lab.strategies import MarketData, StrategyRef, strategy_class, strategy_name
+from backtest_lab.engine.backtest import Costs
+from backtest_lab.strategies import (
+    MarketData,
+    StrategyRef,
+    run_strategy,
+    strategy_class,
+    strategy_name,
+)
 
 if TYPE_CHECKING:
     from backtest_lab.validation.ledger import Ledger
@@ -211,7 +217,7 @@ def _iso(ts: pd.Timestamp) -> str:
 
 def backtest(strategy: StrategyRef, params: Params, data: MarketData, costs: Costs) -> TrialOutput:
     """Net returns over all price dates after the first, and the first live date."""
-    result = run(strategy_class(strategy)(**params).weights(data), data.prices, costs)
+    result = run_strategy(strategy_class(strategy)(**params), data, costs)
     return result.returns.to_numpy(dtype=np.float64), result.start
 
 

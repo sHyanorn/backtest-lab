@@ -4,7 +4,13 @@ import pandas as pd
 import pytest
 
 from backtest_lab.data.macro import Frequency, parse
-from backtest_lab.data.store import connect, macro_series, price_panel, write_parquet_atomic
+from backtest_lab.data.store import (
+    connect,
+    load_prices,
+    macro_series,
+    price_panel,
+    write_parquet_atomic,
+)
 from tests.factories import price_frame
 
 
@@ -26,6 +32,16 @@ def test_price_panel_is_wide_by_ticker(root: Path) -> None:
     assert len(panel) == 10
     expected = price_frame(n=10, seed=0)["close"]
     assert panel["SPY"].to_numpy() == pytest.approx(expected.to_numpy())
+
+
+def test_prices_are_adjusted_with_their_high_and_low(root: Path) -> None:
+    prices = load_prices(connect(root), ["SPY"])
+    raw = price_frame(n=10, seed=0)
+    factor = (raw["adj_close"] / raw["close"]).to_numpy()
+    assert prices.high is not None and prices.low is not None
+    assert prices.high["SPY"].to_numpy() == pytest.approx(raw["high"].to_numpy() * factor)
+    assert prices.low["SPY"].to_numpy() == pytest.approx(raw["low"].to_numpy() * factor)
+    assert prices.open["SPY"].to_numpy() == pytest.approx(raw["open"].to_numpy() * factor)
 
 
 def test_unknown_ticker_and_field_are_rejected(root: Path) -> None:

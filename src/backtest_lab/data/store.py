@@ -77,9 +77,12 @@ def price_panel(
 
 
 def load_prices(con: duckdb.DuckDBPyConnection, tickers: Sequence[str]) -> Prices:
-    """Total-return adjusted opens and closes of `tickers`."""
-    raw = {field: price_panel(con, tickers, field) for field in ("open", "close", "adj_close")}
-    return Prices.from_raw(raw["open"], raw["close"], raw["adj_close"])
+    """Total-return adjusted opens, highs, lows and closes of `tickers`."""
+    fields = ("open", "high", "low", "close", "adj_close")
+    raw = {field: price_panel(con, tickers, field) for field in fields}
+    return Prices.from_raw(
+        raw["open"], raw["close"], raw["adj_close"], high=raw["high"], low=raw["low"]
+    )
 
 
 def macro_series(con: duckdb.DuckDBPyConnection, series_id: str) -> pd.DataFrame:

@@ -69,7 +69,15 @@ def load_sample(
     keep = (dates >= start) & (dates <= end)
     if not keep.any() or dates[keep][0] != start or dates[keep][-1] != end:
         raise ValueError(f"the cache does not cover {start:%Y-%m-%d} to {end:%Y-%m-%d}")
-    return MarketData(prices=Prices(open=prices.open[keep], close=prices.close[keep]))
+    high, low = prices.high, prices.low
+    return MarketData(
+        prices=Prices(
+            open=prices.open[keep],
+            close=prices.close[keep],
+            high=None if high is None else high[keep],
+            low=None if low is None else low[keep],
+        )
+    )
 
 
 def main(argv: list[str] | None = None) -> None:

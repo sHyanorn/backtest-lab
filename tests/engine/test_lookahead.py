@@ -1,10 +1,12 @@
 """The engine must not let anything after the close of day t affect results up to t."""
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from backtest_lab.engine.backtest import Costs, Prices, Result, run
+from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, run
 
 N, K = 120, 3
 CUTS = [10, 47, 80, 118]
@@ -121,3 +123,46 @@ def test_returns_only_target_does_not_earn_the_next_day(cut: int) -> None:
     b = run(changed, prices, zero).returns.loc[:nxt]
     pd.testing.assert_series_equal(a, b)
     assert not run(weights, prices, zero).returns.equals(run(changed, prices, zero).returns)
+
+
+def _with_orders(seed: int) -> tuple[pd.DataFrame, Prices, Orders]:
+    """Bars with highs and lows, and limits and stops around each close (D057)."""
+    weights, prices = _market(seed)
+    rng = np.random.default_rng(seed + 1)
+    o, c = prices.open, prices.close
+    high = o.where(o > c, c) * np.exp(np.abs(rng.normal(0, 0.006, o.shape)))
+    low = o.where(o < c, c) * np.exp(-np.abs(rng.normal(0, 0.006, o.shape)))
+    limit = c * np.exp(rng.normal(0, 0.01, c.shape))
+    stop = c * np.exp(rng.normal(0, 0.01, c.shape))
+    return weights, replace(prices, high=high, low=low), Orders(limit=limit, stop=stop)
+
+
+@pytest.mark.parametrize("cut", CUTS)
+def test_changing_todays_orders_does_not_change_today(cut: int) -> None:
+    weights, prices, orders = _with_orders(seed=cut)
+    assert orders.limit is not None and orders.stop is not None
+    t = weights.index[cut]
+    changed = Orders(limit=orders.limit.copy(), stop=orders.stop.copy())
+    assert changed.limit is not None and changed.stop is not None
+    changed.limit.loc[t:] *= 1.02
+    changed.stop.loc[t:] = np.nan
+    # Unfilled orders keep positions beside filled targets, above a gross exposure of 1.
+    a = run(weights, prices, orders=orders, max_leverage=3.0)
+    b = run(weights, prices, orders=changed, max_leverage=3.0)
+    pd.testing.assert_frame_equal(_upto(a, t), _upto(b, t))
+    assert not a.returns.equals(b.returns)
+
+
+@pytest.mark.parametrize("cut", CUTS)
+def test_future_highs_and_lows_do_not_change_the_past(cut: int) -> None:
+    weights, prices, orders = _with_orders(seed=cut)
+    assert prices.high is not None and prices.low is not None
+    t = weights.index[cut]
+    later = prices.close.index > t
+    high, low = prices.high.copy(), prices.low.copy()
+    high.loc[later] *= 1.05
+    low.loc[later] *= 0.95
+    moved = replace(prices, high=high, low=low)
+    a = run(weights, prices, orders=orders, max_leverage=3.0)
+    b = run(weights, moved, orders=orders, max_leverage=3.0)
+    pd.testing.assert_frame_equal(_upto(a, t), _upto(b, t))

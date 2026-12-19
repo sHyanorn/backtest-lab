@@ -3,7 +3,13 @@
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
-from backtest_lab.strategies.base import MarketData, Strategy
+from backtest_lab.strategies.base import (
+    MarketData,
+    Ordering,
+    Strategy,
+    run_strategy,
+    strategy_orders,
+)
 from backtest_lab.strategies.ma_crossover import MovingAverageCrossover
 from backtest_lab.strategies.mean_reversion import MeanReversion
 from backtest_lab.strategies.momentum import TimeSeriesMomentum
@@ -44,11 +50,14 @@ __all__ = [
     "MarketData",
     "MeanReversion",
     "MovingAverageCrossover",
+    "Ordering",
     "RandomSignal",
     "RateRotation",
     "Strategy",
     "StrategyRef",
     "TimeSeriesMomentum",
+    "run_strategy",
     "strategy_class",
     "strategy_name",
+    "strategy_orders",
 ]

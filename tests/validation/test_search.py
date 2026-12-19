@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from backtest_lab.engine.backtest import Costs, run
+from backtest_lab.engine.backtest import Costs, Orders, run
 from backtest_lab.strategies import MarketData, MovingAverageCrossover
 from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Trials, run_grid
 from backtest_lab.validation.sensitivity import neighbours
@@ -53,6 +53,28 @@ two = run_grid(AboveAverage, grid, data, processes=2)
 pd.testing.assert_frame_equal(two.returns, one.returns, check_exact=True)
 assert two.starts == one.starts
 """
+
+
+@dataclass(frozen=True)
+class DipBuyer:
+    """Long above the average, entering at a limit under the last close (D057)."""
+
+    ticker: str = "SPY"
+    days: int = 20
+    dip: float = 0.005
+
+    @property
+    def warmup(self) -> int:
+        return self.days - 1
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        average = close.rolling(self.days).mean()
+        return (close > average).astype(float).where(average.notna()).to_frame(self.ticker)
+
+    def orders(self, data: MarketData) -> Orders:
+        limit = data.prices.close[[self.ticker]] * (1 - self.dip)
+        return Orders(limit=limit.where(self.weights(data) > 0))
 
 
 @dataclass(frozen=True)
@@ -136,6 +158,21 @@ def test_trials_are_backtests_aligned_on_the_latest_start() -> None:
         assert trials.starts[i] == result.start
         expected = result.returns[result.returns.index >= slow.start].to_numpy()
         np.testing.assert_array_equal(trials.returns[i].to_numpy(), expected)
+
+
+@pytest.mark.parametrize("processes", [1, 2])
+def test_trials_of_a_strategy_with_orders_fill_at_its_prices(processes: int) -> None:
+    data = synthetic_market(n=200)
+    grid = Grid.of({"days": [10, 20], "dip": [0.002, 0.005]})
+    trials = run_grid(DipBuyer, grid, data, processes=processes)
+    for i, params in enumerate(trials.params):
+        strategy = DipBuyer(**params)  # type: ignore[arg-type]
+        weights = strategy.weights(data)
+        result = run(weights, data.prices, orders=strategy.orders(data))
+        expected = result.returns.loc[trials.returns.index].to_numpy()
+        np.testing.assert_array_equal(trials.returns[i].to_numpy(), expected)
+        at_open = run(weights, data.prices).returns.loc[trials.returns.index].to_numpy()
+        assert not np.array_equal(expected, at_open)
 
 
 def test_results_do_not_depend_on_the_number_of_processes() -> None:

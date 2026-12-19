@@ -45,9 +45,9 @@ from backtest_lab.api.schemas import (
     SweepRequest,
     SweepStatus,
 )
-from backtest_lab.engine.backtest import Costs, run
+from backtest_lab.engine.backtest import Costs
 from backtest_lab.engine.metrics import ANNUALIZATION
-from backtest_lab.strategies import STRATEGIES
+from backtest_lab.strategies import STRATEGIES, run_strategy
 from backtest_lab.validation import report_schema as rs
 from backtest_lab.validation.report import Settings, metrics_model, weekly_curve
 from backtest_lab.validation.search import Grid, Param, Params, process_cpu_count
@@ -232,7 +232,7 @@ def create_app(data_dir: Path | None = None, processes: int | None = None) -> Fa
             raise HTTPException(422, str(exc)) from exc
         costs = Costs(**body.costs.model_dump())
         try:
-            result = run(strategy.weights(data), data.prices, costs)
+            result = run_strategy(strategy, data, costs)
         except ValueError as exc:  # e.g. a position in a ticker before it lists
             raise HTTPException(422, str(exc)) from exc
         if result.start is None:

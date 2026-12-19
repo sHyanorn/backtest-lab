@@ -46,8 +46,15 @@ class Market:
             keep &= dates <= pd.Timestamp(end)
         if keep.sum() < 2:
             raise ValueError("the date range holds fewer than two trading days")
+        prices = self.data.prices
+        high, low = prices.high, prices.low
         return MarketData(
-            prices=Prices(open=self.data.prices.open[columns][keep], close=close[keep]),
+            prices=Prices(
+                open=prices.open[columns][keep],
+                close=close[keep],
+                high=None if high is None else high[columns][keep],
+                low=None if low is None else low[columns][keep],
+            ),
             macro=self.data.macro,
         )
 

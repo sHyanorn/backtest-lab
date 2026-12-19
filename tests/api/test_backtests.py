@@ -1,11 +1,14 @@
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
 from backtest_lab.api.main import create_app
+from backtest_lab.api.market import load_market
 from backtest_lab.data.store import connect, load_prices, macro_series
 from backtest_lab.engine.backtest import run
 from backtest_lab.engine.metrics import sharpe
@@ -57,6 +60,18 @@ def test_backtest_matches_the_engine(client: TestClient, data_dir: Path) -> None
     assert body["annual_borrow"] == 0.0  # long only
     assert body["params"] == params | {"allow_short": False}  # defaults are stated
     assert len(body["series"]["dates"]) == len(body["series"]["equity"])
+
+
+def test_a_date_range_keeps_the_highs_and_lows(data_dir: Path) -> None:
+    market = load_market(data_dir)
+    assert market is not None
+    data = market.between(date(2011, 1, 3), None, ["SPY"], also=("IEF",)).prices
+    whole = market.data.prices
+    assert data.high is not None and data.low is not None
+    assert whole.high is not None and whole.low is not None
+    dates = data.close.index
+    pd.testing.assert_frame_equal(data.high, whole.high.loc[dates, ["SPY", "IEF"]])
+    pd.testing.assert_frame_equal(data.low, whole.low.loc[dates, ["SPY", "IEF"]])
 
 
 def test_backtest_earns_the_cash_rate(client: TestClient, data_dir: Path) -> None:

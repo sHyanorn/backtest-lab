@@ -17,9 +17,8 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from backtest_lab.engine.backtest import run
 from backtest_lab.engine.metrics import ANNUALIZATION, drawdown_curve, summarize
-from backtest_lab.strategies import STRATEGIES, MarketData
+from backtest_lab.strategies import STRATEGIES, MarketData, run_strategy
 from backtest_lab.validation.demo import COSTS, SEARCHES, SETTINGS, TICKER, Search, load_sample
 from backtest_lab.validation.pbo import cscv
 from backtest_lab.validation.report import buy_and_hold, finite
@@ -99,7 +98,7 @@ def analyse(
     chosen = x[:, best]
     bench = buy_and_hold(TICKER, data, trials.costs).loc[dates].to_numpy(dtype=np.float64)
     strategy = STRATEGIES[search.strategy](**trials.params[best])
-    held = run(strategy.weights(data), data.prices, trials.costs).weights.loc[dates]
+    held = run_strategy(strategy, data, trials.costs).weights.loc[dates]
     in_market = float((held.abs().sum(axis=1) > 0).mean())
 
     def window(e: Episode) -> dict[str, Any]:

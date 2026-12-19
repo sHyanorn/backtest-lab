@@ -25,9 +25,9 @@ import pandas as pd
 from backtest_lab.data import french
 from backtest_lab.data.prices import read_cached
 from backtest_lab.data.store import connect, load_prices, price_file, raw_dir
-from backtest_lab.engine.backtest import Costs, Prices, run
+from backtest_lab.engine.backtest import Costs, Prices
 from backtest_lab.engine.metrics import ANNUALIZATION
-from backtest_lab.strategies import STRATEGIES, MarketData
+from backtest_lab.strategies import STRATEGIES, MarketData, run_strategy
 from backtest_lab.validation.demo import END, SEARCHES, load_sample
 from backtest_lab.validation.report import buy_and_hold, finite
 from backtest_lab.validation.search import Grid, Params, run_grid
@@ -133,11 +133,7 @@ def matrices(
         rf = sample.rf.loc[dates]
         cols = {}
         for k, params in enumerate(trials.params):
-            r = run(
-                STRATEGIES[strategy](**params).weights(sample.data),
-                sample.data.prices,
-                variant.costs,
-            )
+            r = run_strategy(STRATEGIES[strategy](**params), sample.data, variant.costs)
             with_cash = cash_returns(r.returns, r.weights[sample.instrument], r.costs, sample.rf)
             cols[k] = with_cash.loc[dates]
         x = pd.DataFrame(cols).sub(rf, axis=0)

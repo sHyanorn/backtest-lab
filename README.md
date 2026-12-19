@@ -124,6 +124,16 @@ The ledger keeps each grid's trials, and a report counts every grid run in it on
 
 In a notebook, `run_grid` runs the trials in the calling process and warns that it does, since worker processes import the class from a file.
 
+A strategy can also trade at limit and stop prices with an `orders` method. It returns `Orders(limit=..., stop=...)`, frames laid out like the weights that give, for the target of each close, the price at which it fills on the next day; NaN trades at the open ([D057](docs/DECISIONS.md#d057-limit-and-stop-orders)). A buy limit fills when the day's low reaches it, at the limit or a lower open; a buy stop fills when the high reaches it, at the stop or a higher open; sells mirror this. An order that does not fill expires at that day's close and the position keeps its shares; if the targets that did fill would then take gross exposure above `max_leverage`, the run stops with an error naming the day. A limit and a stop on one target are a bracket in which the stop counts first when the bar reaches both; in backtesting.py the same pair makes a stop-limit order, which this engine does not have. Fees and slippage are paid on the notional at the fill price. Added to `AboveAverage`, with `Orders` imported from `backtest_lab.engine.backtest`, this method enters only at 0.5% under the last close:
+
+```python
+    def orders(self, data: MarketData) -> Orders:
+        close = data.prices.close[[self.ticker]]
+        return Orders(limit=(close * 0.995).where(self.weights(data) > 0))
+```
+
+The limit is on every day whose target is long, and it acts only while the strategy is flat, as an entry; a day whose target is flat has no price, so the exit trades at the open. Order prices, like signals, are multiples of adjusted prices, since back-adjustment rescales history. Orders need each day's high and low, which `load_prices` gives.
+
 Tests and checks:
 
 ```bash
@@ -144,6 +154,7 @@ npx playwright install chromium && npm run e2e
 - The demo trades SPY only. The individual stocks in the data were chosen because they exist today: survivorship bias ([D009](docs/DECISIONS.md#d009-instrument-universe)).
 - Cash earns nothing by default. `MarketData.with_cash_rate` and a sweep's `cash_rate` set a daily rate or the 3-month Treasury rate of each day (`"DGS3MO"`), which reports record ([D015](docs/DECISIONS.md#d015-cash-shorting-and-leverage), [D051](docs/DECISIONS.md#d051-interest-on-cash), [D052](docs/DECISIONS.md#d052-cash-at-the-3-month-treasury-rate-of-each-day)).
 - Shorts pay 25 bps a year on their value by default, the cost to borrow D'Avolio (2002) finds across a lender's loans; `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` set one rate or a rate for each ticker shorted. The registered studies pay none ([D056](docs/DECISIONS.md#d056-shorts-pay-a-borrow-fee)).
+- Strategies do not see their fills: targets and order prices come from the data alone, so a stop set from an entry's fill price, or staying out after a stop, must be worked out from the bars. Orders last one day ([D057](docs/DECISIONS.md#d057-limit-and-stop-orders)).
 - Macro data is the latest revised vintage ([D010](docs/DECISIONS.md#d010-macro-publication-lag-and-revisions)).
 - The API has no authentication, so keep it on 127.0.0.1 ([D016](docs/DECISIONS.md#d016-api-scope-and-data)).
 

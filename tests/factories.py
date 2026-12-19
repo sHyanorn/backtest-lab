@@ -49,7 +49,7 @@ def synthetic_market(
     seed: int = 0,
     drift: float | tuple[float, ...] = 0.0,
 ) -> MarketData:
-    """Random-walk opens and closes for `tickers` (daily log drift each), no macro data."""
+    """Random-walk bars for `tickers` (daily log drift each), no macro data."""
     rng = np.random.default_rng(seed)
     dates = pd.bdate_range("2000-01-03", periods=n).as_unit("us")
     k = len(tickers)
@@ -59,7 +59,9 @@ def synthetic_market(
         columns=list(tickers),
     )
     open_ = (close.shift(1) * np.exp(rng.normal(0.0, 0.003, (n, k)))).fillna(close)
-    return MarketData(prices=Prices(open=open_, close=close))
+    high = open_.where(open_ > close, close) * 1.004
+    low = open_.where(open_ < close, close) * 0.996
+    return MarketData(prices=Prices(open=open_, close=close, high=high, low=low))
 
 
 def french_zip(rows: list[str], header: str = ",Mkt-RF,SMB,HML,RF", files: int = 1) -> bytes:
