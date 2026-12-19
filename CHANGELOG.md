@@ -8,9 +8,13 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 - Limit and stop orders: a strategy's `orders` method returns `Orders(limit=..., stop=...)`, prices at which the targets of each close fill inside the next bar or leave the position as it is; a limit and a stop on one target are a bracket. Searches, walk-forward analysis, the post hoc analysis and the API's backtests use them, and `Prices` has `high` and `low` (D057)
 
+### Changed
+
+- The 3-month Treasury yield, DGS3MO, comes from the Treasury's daily par yield curve, which FRED copies, and starts in 1990, so a cash rate at DGS3MO is refused before 1990-01-03 (D059)
+
 ### Fixed
 
-- The data update retries a FRED download for about four minutes, since the CSV download refuses some requests with 403 for minutes at a time, and names the project in its user agent (D058)
+- The data update fails at once, naming the series and the host, when a download answers 403, as FRED does to any request its cache does not hold; other errors are retried for 30 s, and requests name the project in their user agent (D058, D059)
 
 ## [0.2.0] - 2026-12-19
 

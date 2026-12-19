@@ -1,7 +1,9 @@
 import io
 import urllib.error
+import urllib.parse
 import urllib.request
 from email.message import Message
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -9,6 +11,7 @@ import pytest
 from backtest_lab.data import macro
 from backtest_lab.data.fetch import FetchError
 from backtest_lab.data.macro import Frequency, cash_rate, parse
+from backtest_lab.data.prices import exchange_today
 
 DAILY_CSV = """observation_date,DGS10
 2024-03-28,4.20
@@ -92,37 +95,90 @@ def test_the_cash_rate_refuses_dates_the_cache_does_not_cover() -> None:
 
 
 class FakeFred:
-    """Stands in for urlopen: refuses the first `refusals` requests with a 403."""
+    """Stands in for urlopen: raises `errors` in turn, then serves DAILY_CSV."""
 
-    def __init__(self, refusals: int) -> None:
-        self.refusals = refusals
+    def __init__(self, *errors: Exception) -> None:
+        self.errors = list(errors)
         self.requests: list[urllib.request.Request] = []
 
     def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         self.requests.append(request)
-        if len(self.requests) <= self.refusals:
-            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", Message(), None)
+        if self.errors:
+            raise self.errors.pop(0)
         return io.BytesIO(DAILY_CSV.encode())
 
 
-def test_download_retries_a_refusal_then_parses(monkeypatch: pytest.MonkeyPatch) -> None:
-    fred = FakeFred(refusals=2)
+def _http_error(code: int, reason: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.test", code, reason, Message(), None)
+
+
+def test_download_retries_an_error_then_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    fred = FakeFred(_http_error(503, "Service Unavailable"), urllib.error.URLError("timed out"))
     monkeypatch.setattr(urllib.request, "urlopen", fred)
     delays: list[float] = []
     df = macro.download("DGS10", sleep=delays.append)
     assert [r.get_header("User-agent") for r in fred.requests] == [macro.USER_AGENT] * 3
     assert list(df["value"]) == [4.20, 4.33]
-    assert delays == [15.0, 30.0]
+    assert delays == [2.0, 4.0]
 
 
-def test_download_gives_up_naming_the_series(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(urllib.request, "urlopen", FakeFred(refusals=5))
+@pytest.mark.parametrize(
+    ("series_id", "host"), [("DGS10", "fred.stlouisfed.org"), ("DGS3MO", "home.treasury.gov")]
+)
+def test_a_refusal_fails_at_once_naming_the_series_and_source(
+    monkeypatch: pytest.MonkeyPatch, series_id: str, host: str
+) -> None:
+    # FRED refuses every request its cache does not hold, so a retry cannot help (D059).
+    fake = FakeFred(_http_error(403, "Forbidden"))
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
     delays: list[float] = []
     with pytest.raises(FetchError) as info:
-        macro.download("DGS10", sleep=delays.append)
-    assert info.value.source == "DGS10"
-    assert info.value.reason == "HTTPError: HTTP Error 403: Forbidden"
-    assert delays == [15.0, 30.0, 60.0, 120.0]
+        macro.download(series_id, sleep=delays.append)
+    assert info.value.source == series_id
+    assert info.value.reason == f"HTTP 403 Forbidden from {host}"
+    assert urllib.parse.urlsplit(fake.requests[0].full_url).hostname == host
+    assert len(fake.requests) == 1
+    assert delays == []
+
+
+TREASURY = Path(__file__).parent / "treasury"
+
+
+class FakeTreasury:
+    """Stands in for urlopen with the par yield curve files in tests/data/treasury, from
+    2024-12-16 to 2025-01-10. Other past years have no rows, and the current year has no
+    file before its first yields are published (HTTP 404)."""
+
+    def __init__(self) -> None:
+        self.years: list[int] = []
+
+    def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        url = request.full_url
+        assert url.startswith("https://home.treasury.gov/")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        year = int(query["field_tdr_date_value"][0])
+        self.years.append(year)
+        if year == exchange_today().year:
+            raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
+        path = TREASURY / f"{year}.csv"
+        return io.BytesIO(path.read_bytes() if path.exists() else b'Date,"3 Mo"\n')
+
+
+def test_dgs3mo_from_the_treasury_equals_fred(monkeypatch: pytest.MonkeyPatch) -> None:
+    treasury = FakeTreasury()
+    monkeypatch.setattr(urllib.request, "urlopen", treasury)
+    delays: list[float] = []
+    df = macro.download("DGS3MO", sleep=delays.append)
+    assert treasury.years == list(range(1990, exchange_today().year + 1))
+    assert delays == []
+    # The same dates, values and publication dates as FRED's DGS3MO, over Christmas, New
+    # Year's Day and the turn of the year.
+    fred = (TREASURY / "fred-DGS3MO.csv").read_text(encoding="utf-8").split("\n", 2)[2]
+    pd.testing.assert_frame_equal(df, parse(fred, "DGS3MO", Frequency.DAILY))
+    assert df["available_date"].iloc[[6, 10]].dt.strftime("%Y-%m-%d").to_list() == [
+        "2024-12-26",
+        "2025-01-02",
+    ]
 
 
 @pytest.mark.network
@@ -131,3 +187,12 @@ def test_download_dgs10() -> None:
 
     df = download("DGS10")
     assert df["date"].min() == pd.Timestamp("1962-01-02")
+
+
+@pytest.mark.network
+def test_treasury_year() -> None:
+    df = macro.treasury_year("DGS3MO", 2024)
+    assert len(df) == 250
+    first_last = df["date"].iloc[[0, -1]].dt.strftime("%Y-%m-%d").to_list()
+    assert first_last == ["2024-01-02", "2024-12-31"]
+    assert df["value"].iloc[[0, -1]].to_list() == [5.46, 4.37]

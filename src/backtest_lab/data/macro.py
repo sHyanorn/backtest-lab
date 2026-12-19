@@ -1,22 +1,33 @@
-"""FRED macro series from the keyless fredgraph CSV download (see D007, D010)."""
+"""Macro series from FRED's keyless fredgraph CSV download, except those FRED copies
+from the Treasury's daily par yield curve, which come from the Treasury's CSV files (see
+D007, D010, D059)."""
 
 import io
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from pandas.tseries.holiday import USFederalHolidayCalendar
 
-from backtest_lab.data.fetch import with_retries
+from backtest_lab.data.fetch import FetchError, with_retries
+from backtest_lab.data.prices import exchange_today
 from backtest_lab.data.quality import MACRO_MAX_AGE
 from backtest_lab.data.store import macro_file, write_parquet_atomic
 from backtest_lab.engine.metrics import ANNUALIZATION
 
 FREDGRAPH_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
+TREASURY_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+    "daily-treasury-rates.csv/{year}/all?type=daily_treasury_yield_curve"
+    "&field_tdr_date_value={year}&page&_format=csv"
+)
 USER_AGENT = "backtest-lab (+https://github.com/sHyanorn/backtest-lab)"
 
 
@@ -32,6 +43,11 @@ SERIES = {
     "CPIAUCSL": Frequency.MONTHLY,  # CPI, all urban consumers, seasonally adjusted
     "UNRATE": Frequency.MONTHLY,  # unemployment rate
 }
+
+# Series fetched from the Treasury's par yield curve, which publishes them from 1990 in
+# one file a year, with the column of each (D059)
+TREASURY_COLUMNS = {"DGS3MO": "3 Mo"}
+TREASURY_FIRST_YEAR = 1990
 
 # Monthly releases published after the end of the following month, from ALFRED
 # vintages 1998-2026 (D010). October 2025 was never published and is absent.
@@ -101,18 +117,14 @@ def cash_rate(series_id: str, obs: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.
     return (newest["value"] / 100 / ANNUALIZATION).rename(series_id)
 
 
-def parse(text: str, series_id: str, freq: Frequency) -> pd.DataFrame:
-    """Parse a fredgraph CSV; older files mark missing values with '.'."""
-    raw = pd.read_csv(io.StringIO(text), na_values=["."])
-    if list(raw.columns) != ["observation_date", series_id]:
-        raise ValueError(f"unexpected columns: {list(raw.columns)}")
-    raw = raw.dropna()
-    dates = pd.DatetimeIndex(pd.to_datetime(raw["observation_date"])).as_unit("us")
+def _observations(
+    series_id: str, dates: pd.DatetimeIndex, values: pd.Series, freq: Frequency
+) -> pd.DataFrame:
     df = pd.DataFrame(
         {
             "series": series_id,
             "date": dates,
-            "value": raw[series_id].astype("float64").to_numpy(),
+            "value": values.astype("float64").to_numpy(),
             "available_date": available_dates(dates, freq),
         }
     )
@@ -122,19 +134,72 @@ def parse(text: str, series_id: str, freq: Frequency) -> pd.DataFrame:
     return df
 
 
-def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
-    """Fetch and parse a series; an error page fails parsing and is retried. Retries span
-    about four minutes, since FRED refuses some requests for minutes at a time (D058)."""
-    request = urllib.request.Request(
-        FREDGRAPH_URL.format(series_id), headers={"User-Agent": USER_AGENT}
+def parse(text: str, series_id: str, freq: Frequency) -> pd.DataFrame:
+    """Parse a fredgraph CSV; older files mark missing values with '.'."""
+    raw = pd.read_csv(io.StringIO(text), na_values=["."])
+    if list(raw.columns) != ["observation_date", series_id]:
+        raise ValueError(f"unexpected columns: {list(raw.columns)}")
+    raw = raw.dropna()
+    dates = pd.DatetimeIndex(pd.to_datetime(raw["observation_date"])).as_unit("us")
+    return _observations(series_id, dates, raw[series_id], freq)
+
+
+def parse_treasury(text: str, series_id: str) -> pd.DataFrame:
+    """Parse a year of the Treasury's par yield curve CSV: one row a day, newest first,
+    dated MM/DD/YYYY, with a column for each maturity and a blank cell for a missing
+    yield."""
+    raw = pd.read_csv(io.StringIO(text))
+    column = TREASURY_COLUMNS[series_id]
+    if raw.columns[0] != "Date" or column not in raw.columns:
+        raise ValueError(f"unexpected columns: {list(raw.columns)}")
+    raw = raw[["Date", column]].dropna()
+    dates = pd.to_datetime(raw["Date"], format="%m/%d/%Y")
+    raw = raw.assign(Date=dates).sort_values("Date")
+    return _observations(
+        series_id, pd.DatetimeIndex(raw["Date"]).as_unit("us"), raw[column], SERIES[series_id]
     )
 
-    def call() -> pd.DataFrame:
+
+def _get(url: str, series_id: str) -> str:
+    """The body at `url`. A refusal fails at once: FRED refuses every request its cache
+    does not hold, so a retry cannot help (D059)."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
         with urllib.request.urlopen(request, timeout=60) as resp:
             body: bytes = resp.read()
-        return parse(body.decode("utf-8"), series_id, SERIES[series_id])
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            host = urllib.parse.urlsplit(url).hostname
+            raise FetchError(series_id, f"HTTP 403 Forbidden from {host}") from exc
+        raise
+    return body.decode("utf-8")
 
-    return with_retries(call, series_id, base_delay=15.0, sleep=sleep)
+
+def treasury_year(series_id: str, year: int) -> pd.DataFrame:
+    """A year of a series from the Treasury's par yield curve. The current year has no
+    file (HTTP 404) until its first yields are published, and then no rows."""
+    try:
+        text = _get(TREASURY_URL.format(year=year), series_id)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404 or year != exchange_today().year:
+            raise
+        text = f'Date,"{TREASURY_COLUMNS[series_id]}"\n'
+    return parse_treasury(text, series_id)
+
+
+def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
+    """Fetch and parse a series; an error page fails parsing and is retried (D012)."""
+    if series_id in TREASURY_COLUMNS:
+        years = range(TREASURY_FIRST_YEAR, exchange_today().year + 1)
+        frames = [
+            with_retries(partial(treasury_year, series_id, year), series_id, sleep=sleep)
+            for year in years
+        ]
+        return pd.concat(frames, ignore_index=True)
+    url = FREDGRAPH_URL.format(series_id)
+    return with_retries(
+        lambda: parse(_get(url, series_id), series_id, SERIES[series_id]), series_id, sleep=sleep
+    )
 
 
 def update_series(series_id: str, root: Path) -> None:
