@@ -45,8 +45,8 @@ SERIES = {
 }
 
 # Series fetched from the Treasury's par yield curve, which publishes them from 1990 in
-# one file a year, with the column of each (D059)
-TREASURY_COLUMNS = {"DGS3MO": "3 Mo"}
+# one file a year, with the column of each (D059, D060)
+TREASURY_COLUMNS = {"DGS3MO": "3 Mo", "DGS10": "10 Yr"}
 TREASURY_FIRST_YEAR = 1990
 
 # Monthly releases published after the end of the following month, from ALFRED

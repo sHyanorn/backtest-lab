@@ -95,7 +95,7 @@ def test_the_cash_rate_refuses_dates_the_cache_does_not_cover() -> None:
 
 
 class FakeFred:
-    """Stands in for urlopen: raises `errors` in turn, then serves DAILY_CSV."""
+    """Stands in for urlopen: raises `errors` in turn, then serves DFF_CSV."""
 
     def __init__(self, *errors: Exception) -> None:
         self.errors = list(errors)
@@ -105,7 +105,10 @@ class FakeFred:
         self.requests.append(request)
         if self.errors:
             raise self.errors.pop(0)
-        return io.BytesIO(DAILY_CSV.encode())
+        return io.BytesIO(DFF_CSV.encode())
+
+
+DFF_CSV = DAILY_CSV.replace("DGS10", "DFF")
 
 
 def _http_error(code: int, reason: str) -> urllib.error.HTTPError:
@@ -116,14 +119,14 @@ def test_download_retries_an_error_then_parses(monkeypatch: pytest.MonkeyPatch) 
     fred = FakeFred(_http_error(503, "Service Unavailable"), urllib.error.URLError("timed out"))
     monkeypatch.setattr(urllib.request, "urlopen", fred)
     delays: list[float] = []
-    df = macro.download("DGS10", sleep=delays.append)
+    df = macro.download("DFF", sleep=delays.append)
     assert [r.get_header("User-agent") for r in fred.requests] == [macro.USER_AGENT] * 3
     assert list(df["value"]) == [4.20, 4.33]
     assert delays == [2.0, 4.0]
 
 
 @pytest.mark.parametrize(
-    ("series_id", "host"), [("DGS10", "fred.stlouisfed.org"), ("DGS3MO", "home.treasury.gov")]
+    ("series_id", "host"), [("DFF", "fred.stlouisfed.org"), ("DGS3MO", "home.treasury.gov")]
 )
 def test_a_refusal_fails_at_once_naming_the_series_and_source(
     monkeypatch: pytest.MonkeyPatch, series_id: str, host: str
@@ -161,20 +164,21 @@ class FakeTreasury:
         if year == exchange_today().year:
             raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
         path = TREASURY / f"{year}.csv"
-        return io.BytesIO(path.read_bytes() if path.exists() else b'Date,"3 Mo"\n')
+        return io.BytesIO(path.read_bytes() if path.exists() else b'Date,"3 Mo","10 Yr"\n')
 
 
-def test_dgs3mo_from_the_treasury_equals_fred(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("series_id", ["DGS3MO", "DGS10"])
+def test_the_treasury_yields_equal_fred(monkeypatch: pytest.MonkeyPatch, series_id: str) -> None:
     treasury = FakeTreasury()
     monkeypatch.setattr(urllib.request, "urlopen", treasury)
     delays: list[float] = []
-    df = macro.download("DGS3MO", sleep=delays.append)
+    df = macro.download(series_id, sleep=delays.append)
     assert treasury.years == list(range(1990, exchange_today().year + 1))
     assert delays == []
-    # The same dates, values and publication dates as FRED's DGS3MO, over Christmas, New
-    # Year's Day and the turn of the year.
-    fred = (TREASURY / "fred-DGS3MO.csv").read_text(encoding="utf-8").split("\n", 2)[2]
-    pd.testing.assert_frame_equal(df, parse(fred, "DGS3MO", Frequency.DAILY))
+    # The same dates, values and publication dates as FRED's, over Christmas, New Year's
+    # Day and the turn of the year.
+    fred = (TREASURY / f"fred-{series_id}.csv").read_text(encoding="utf-8").split("\n", 2)[2]
+    pd.testing.assert_frame_equal(df, parse(fred, series_id, Frequency.DAILY))
     assert df["available_date"].iloc[[6, 10]].dt.strftime("%Y-%m-%d").to_list() == [
         "2024-12-26",
         "2025-01-02",
@@ -182,11 +186,11 @@ def test_dgs3mo_from_the_treasury_equals_fred(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.network
-def test_download_dgs10() -> None:
+def test_download_dff() -> None:
     from backtest_lab.data.macro import download
 
-    df = download("DGS10")
-    assert df["date"].min() == pd.Timestamp("1962-01-02")
+    df = download("DFF")
+    assert df["date"].min() == pd.Timestamp("1954-07-01")
 
 
 @pytest.mark.network
