@@ -1,7 +1,9 @@
 """FRED macro series from the keyless fredgraph CSV download (see D007, D010)."""
 
 import io
+import time
 import urllib.request
+from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from backtest_lab.data.store import macro_file, write_parquet_atomic
 from backtest_lab.engine.metrics import ANNUALIZATION
 
 FREDGRAPH_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
+USER_AGENT = "backtest-lab (+https://github.com/sHyanorn/backtest-lab)"
 
 
 class Frequency(StrEnum):
@@ -119,15 +122,19 @@ def parse(text: str, series_id: str, freq: Frequency) -> pd.DataFrame:
     return df
 
 
-def download(series_id: str) -> pd.DataFrame:
-    """Fetch and parse a series; an error page fails parsing and is retried."""
+def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
+    """Fetch and parse a series; an error page fails parsing and is retried. Retries span
+    about four minutes, since FRED refuses some requests for minutes at a time (D058)."""
+    request = urllib.request.Request(
+        FREDGRAPH_URL.format(series_id), headers={"User-Agent": USER_AGENT}
+    )
 
     def call() -> pd.DataFrame:
-        with urllib.request.urlopen(FREDGRAPH_URL.format(series_id), timeout=60) as resp:
+        with urllib.request.urlopen(request, timeout=60) as resp:
             body: bytes = resp.read()
         return parse(body.decode("utf-8"), series_id, SERIES[series_id])
 
-    return with_retries(call, series_id)
+    return with_retries(call, series_id, base_delay=15.0, sleep=sleep)
 
 
 def update_series(series_id: str, root: Path) -> None:

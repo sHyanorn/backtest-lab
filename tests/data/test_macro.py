@@ -1,6 +1,13 @@
+import io
+import urllib.error
+import urllib.request
+from email.message import Message
+
 import pandas as pd
 import pytest
 
+from backtest_lab.data import macro
+from backtest_lab.data.fetch import FetchError
 from backtest_lab.data.macro import Frequency, cash_rate, parse
 
 DAILY_CSV = """observation_date,DGS10
@@ -82,6 +89,40 @@ def test_the_cash_rate_refuses_dates_the_cache_does_not_cover() -> None:
     # The newest value, of 2024-10-16, is more than 7 days old on 2024-10-24 (D011).
     with pytest.raises(ValueError, match="before 2024-10-24"):
         cash_rate("DGS3MO", obs, pd.bdate_range("2024-10-10", "2024-10-25").as_unit("us"))
+
+
+class FakeFred:
+    """Stands in for urlopen: refuses the first `refusals` requests with a 403."""
+
+    def __init__(self, refusals: int) -> None:
+        self.refusals = refusals
+        self.requests: list[urllib.request.Request] = []
+
+    def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        self.requests.append(request)
+        if len(self.requests) <= self.refusals:
+            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", Message(), None)
+        return io.BytesIO(DAILY_CSV.encode())
+
+
+def test_download_retries_a_refusal_then_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    fred = FakeFred(refusals=2)
+    monkeypatch.setattr(urllib.request, "urlopen", fred)
+    delays: list[float] = []
+    df = macro.download("DGS10", sleep=delays.append)
+    assert [r.get_header("User-agent") for r in fred.requests] == [macro.USER_AGENT] * 3
+    assert list(df["value"]) == [4.20, 4.33]
+    assert delays == [15.0, 30.0]
+
+
+def test_download_gives_up_naming_the_series(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(urllib.request, "urlopen", FakeFred(refusals=5))
+    delays: list[float] = []
+    with pytest.raises(FetchError) as info:
+        macro.download("DGS10", sleep=delays.append)
+    assert info.value.source == "DGS10"
+    assert info.value.reason == "HTTPError: HTTP Error 403: Forbidden"
+    assert delays == [15.0, 30.0, 60.0, 120.0]
 
 
 @pytest.mark.network
