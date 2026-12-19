@@ -53,8 +53,10 @@ The tests against buy and hold were registered in [D043](docs/DECISIONS.md#d043-
 Needs Python 3.12 or later.
 
 ```bash
-pip install "git+https://github.com/sHyanorn/backtest-lab@v0.2.0"
+pip install "git+https://github.com/sHyanorn/backtest-lab"
 ```
+
+The latest release, 0.2.0, has no tag yet, so this installs main.
 
 The package holds the data pipeline, the engine and the search with its checks, and the API; the dashboard and the registered results are in the repository. The commands below, run from a clone, are for development and the dashboard.
 
@@ -124,7 +126,7 @@ The ledger keeps each grid's trials, and a report counts every grid run in it on
 
 In a notebook, `run_grid` runs the trials in the calling process and warns that it does, since worker processes import the class from a file.
 
-A strategy can also trade at limit and stop prices with an `orders` method. Orders came after 0.2.0, so until the next release they need the package from main: `pip install "git+https://github.com/sHyanorn/backtest-lab@main"`. The method returns `Orders(limit=..., stop=...)`, frames laid out like the weights that give, for the target of each close, the price at which it fills on the next day; NaN trades at the open ([D057](docs/DECISIONS.md#d057-limit-and-stop-orders)). A buy limit fills when the day's low reaches it, at the limit or a lower open; a buy stop fills when the high reaches it, at the stop or a higher open; sells mirror this. An order that does not fill expires at that day's close and the position keeps its shares; if the targets that did fill would then take gross exposure above `max_leverage`, the run stops with an error naming the day. A limit and a stop on one target are a bracket in which the stop counts first when the bar reaches both; in backtesting.py the same pair makes a stop-limit order, which this engine does not have. Fees and slippage are paid on the notional at the fill price. Added to `AboveAverage`, with `Orders` imported from `backtest_lab.engine.backtest`, this method enters only at 0.5% under the last close:
+A strategy can also trade at limit and stop prices with an `orders` method. Orders came after 0.2.0. The method returns `Orders(limit=..., stop=...)`, frames laid out like the weights that give, for the target of each close, the price at which it fills on the next day; NaN trades at the open ([D057](docs/DECISIONS.md#d057-limit-and-stop-orders)). A buy limit fills when the day's low reaches it, at the limit or a lower open; a buy stop fills when the high reaches it, at the stop or a higher open; sells mirror this. An order that does not fill expires at that day's close and the position keeps its shares; if the targets that did fill would then take gross exposure above `max_leverage`, the run stops with an error naming the day. A limit and a stop on one target are a bracket in which the stop counts first when the bar reaches both; in backtesting.py the same pair makes a stop-limit order, which this engine does not have. Fees and slippage are paid on the notional at the fill price. Added to `AboveAverage`, with `Orders` imported from `backtest_lab.engine.backtest`, this method enters only at 0.5% under the last close:
 
 ```python
     def orders(self, data: MarketData) -> Orders:
