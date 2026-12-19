@@ -2,22 +2,7 @@
 
 All notable changes to this project are listed here, in the form of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). Each line names its commits.
 
-## [Unreleased]
-
-### Added
-
-- Shorts pay a borrow fee, 25 bps a year by default (D'Avolio, 2002): `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` take one rate or a rate for each ticker shorted, and the sweep form has a field for it. Each night's fee is `Result.borrow`, a backtest through the API reports `annual_borrow` and the dashboard states the rate (D056)
-- `run_grid(..., ledger=Ledger(path))` records each grid's trials, and a report counts every other grid in the ledger, so a library user's deflated Sharpe ratio and PBO count all the grids of a study; a grid run again counts once while its returns repeat, and `Ledger.load` reloads one (D055)
-
-### Changed
-
-- The PBO and DSR summaries always say what N covers: this sweep alone without a ledger, or each other sweep counted, and name the sweeps that share too few days and those whose deleted results could have counted. Through the API too, a configuration run again counts once only when its returns are bit-identical on the dates both cover. `build_report` takes `others`, an `OtherSweeps`, in place of `earlier`. The API keeps a sweep's row when its directory is deleted, and its report endpoint answers 404 (D055)
-
-- Every short strategy returns less than in 0.2.0, which charged no borrow fee. `trials.json`, ledger lines and reports record the rate, and reports have `schema_version` 1.3; anything written before reads as 0, and another rate is another configuration. The registered studies set it to 0 (D056)
-
-- Needs Python 3.12 or later, where 0.2.0 needed 3.14, and PSR and DSR give the same digits on every supported version of one platform; CI runs the lint, the tests and the notebook check on 3.12, 3.13 and 3.14 (D054)
-
-## [0.2.0] - 2026-12-18
+## [0.2.0] - 2026-12-19
 
 Changes since 0.1.0.
 
@@ -25,10 +10,15 @@ Changes since 0.1.0.
 
 - Cash at the 3-month Treasury rate of each day: `MarketData.with_cash_rate` and the `cash_rate` of a backtest or sweep request take a daily rate or `"DGS3MO"`, with which each night earns the newest yield published by its close; `Prices.cash_rate` also takes one rate per price date (0fe1b75; D052)
 - A release page for each version tag, with this file's section as its notes and the wheel and source archive attached (e506351)
+- Shorts pay a borrow fee, 25 bps a year by default (D'Avolio, 2002): `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` take one rate or a rate for each ticker shorted, and the sweep form has a field for it. Each night's fee is `Result.borrow`, a backtest through the API reports `annual_borrow` and the dashboard states the rate (e85ab98; D056)
+- `run_grid(..., ledger=Ledger(path))` records each grid's trials, and a report counts every other grid in the ledger, so a library user's deflated Sharpe ratio and PBO count all the grids of a study; a grid run again counts once while its returns repeat, and `Ledger.load` reloads one (72a72ae, dde44c0; D055)
 
 ### Changed
 
-- `trials.json` and reports record the cash rate, reports have `schema_version` 1.2 and the dashboard states what cash earned; files written before record no rate and read as 0. A report refuses data whose cash rate differs from its trials', and a sweep's report counts earlier sweeps that differ only in the rate as other trials (0fe1b75; D052)
+- `trials.json` and reports record the cash rate and the dashboard states what cash earned; files written before record no rate and read as 0. A report refuses data whose cash rate differs from its trials', and a sweep's report counts earlier sweeps that differ only in the rate as other trials (0fe1b75; D052)
+- The PBO and DSR summaries always say what N covers: this sweep alone without a ledger, or each other sweep counted, and name the sweeps that share too few days and those whose deleted results could have counted. Through the API too, a configuration run again counts once only when its returns are bit-identical on the dates both cover. `build_report` takes `others`, an `OtherSweeps`, in place of `earlier`. The API keeps a sweep's row when its directory is deleted, and its report endpoint answers 404 (72a72ae, dde44c0; D055)
+- Every short strategy returns less than in 0.1.0, which charged no borrow fee. `trials.json`, ledger lines and reports record the rate, and reports have `schema_version` 1.3; anything written before reads as 0, and another rate is another configuration. The registered studies set it to 0 (e85ab98; D056)
+- Needs Python 3.12 or later, where 0.1.0 needed 3.14, and PSR and DSR give the same digits on every supported version of one platform; CI runs the lint, the tests and the notebook check on 3.12, 3.13 and 3.14, and the release installs the wheel on each (e8c397f, e873c2e, f32dadd; D054)
 
 ### Fixed
 
