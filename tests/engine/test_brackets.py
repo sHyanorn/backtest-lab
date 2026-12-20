@@ -1,0 +1,419 @@
+"""Stop-loss and take-profit at a distance from the entry price (D065)."""
+
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from backtest_lab.engine import backtest
+from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, run
+from tests.engine.test_lookahead import _upto, _with_orders
+from tests.engine.test_orders import _bits, _market, _random_case
+
+ZERO = Costs(fee_bps=0.0, slippage_bps=0.0, borrow_bps=0.0)
+DATES = pd.bdate_range("2024-01-02", periods=8).as_unit("us")
+NAN = np.nan
+FLAT = (100.0, 100.0, 100.0, 100.0)
+ENTRY = (100.0, 101.0, 99.0, 100.0)  # a day that reaches neither level of an entry at 100
+QUIET = (96.0, 97.0, 95.0, 96.0)
+
+
+def _bars(*bars: tuple[float, ...]) -> Prices:
+    """Bars of ticker A as (open, high, low, close)."""
+    o, h, lo, c = (
+        pd.DataFrame({"A": [b[i] for b in bars]}, index=DATES[: len(bars)]) for i in range(4)
+    )
+    return Prices(open=o, close=c, high=h, low=lo)
+
+
+def _column(values: list[float]) -> pd.DataFrame:
+    return pd.DataFrame({"A": values}, index=DATES[: len(values)])
+
+
+def _run(
+    prices: Prices,
+    weights: list[float],
+    sl: float = 0.05,
+    tp: float = 0.10,
+    limit: list[float] | None = None,
+    stop: list[float] | None = None,
+    costs: Costs = ZERO,
+) -> Result:
+    """A backtest with the same stop-loss and take-profit distances on every close."""
+    n = len(weights)
+    orders = Orders(
+        limit=None if limit is None else _column(limit),
+        stop=None if stop is None else _column(stop),
+        stop_loss=_column([sl] * n),
+        take_profit=_column([tp] * n),
+    )
+    return run(_column(weights), prices, costs, orders=orders)
+
+
+@pytest.mark.parametrize(
+    ("bar", "price"),
+    [
+        ((100, 101, 94, 96), 95),  # the low reaches the stop-loss, 5% under the entry at 100
+        ((100, 111, 99, 105), 110),  # the high reaches the take-profit, 10% over it
+    ],
+)
+def test_a_long_exits_where_the_bar_reaches_a_level(
+    bar: tuple[float, float, float, float], price: float
+) -> None:
+    result = _run(_bars(FLAT, ENTRY, bar), [1, 1, 1])
+    assert result.returns.iloc[0] == 0.0
+    assert result.returns.iloc[1] == pytest.approx(price / 100 - 1, rel=1e-12)
+    assert list(result.weights["A"]) == [1.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("bar", "price"),
+    [
+        ((93, 97, 92, 96), 93),  # opens under the stop-loss
+        ((112, 113, 108, 109), 112),  # opens over the take-profit
+    ],
+)
+def test_a_bar_that_opens_through_a_level_exits_at_the_open(
+    bar: tuple[float, float, float, float], price: float
+) -> None:
+    returns = _run(_bars(FLAT, ENTRY, bar), [1, 1, 1]).returns
+    assert returns.iloc[1] == pytest.approx(price / 100 - 1, rel=1e-12)
+
+
+def test_a_bar_that_reaches_both_levels_exits_at_the_stop_loss() -> None:
+    returns = _run(_bars(FLAT, ENTRY, (100, 111, 94, 100)), [1, 1, 1]).returns
+    assert returns.iloc[1] == pytest.approx(95 / 100 - 1, rel=1e-12)
+
+
+def test_the_distance_is_measured_from_the_entry_fill() -> None:
+    # A buy limit fills at 98, so the stop-loss is at 93.1: a low of 93.5 keeps the
+    # position, where 5% under the signal's close or the bar's open would have sold it.
+    prices = _bars(FLAT, (99, 101, 97, 100), (100, 101, 93.5, 95))
+    result = _run(prices, [1, 1, 1], limit=[98, NAN, NAN])
+    assert result.returns.iloc[1] == pytest.approx(95 / 100 - 1, rel=1e-12)
+    assert result.weights["A"].iloc[1] == 1.0
+    # A gap down fills the entry at an open of 90, so the stop-loss is at 85.5.
+    result = _run(_bars(FLAT, (90, 91, 89.5, 90), (90, 91, 86, 88)), [1, 1, 1])
+    assert result.returns.iloc[1] == pytest.approx(88 / 90 - 1, rel=1e-12)
+    assert result.weights["A"].iloc[1] == 1.0
+
+
+@pytest.mark.parametrize("limit", [None, [101.0, NAN]])  # a buy limit the open meets
+def test_an_entry_at_the_open_is_checked_on_its_own_bar(limit: list[float] | None) -> None:
+    result = _run(_bars(FLAT, (100, 101, 94, 96)), [1, 1], limit=limit)
+    assert result.returns.iloc[0] == pytest.approx(95 / 100 - 1, rel=1e-12)
+    assert result.weights["A"].iloc[0] == 0.0
+
+
+def test_an_entry_inside_the_bar_is_checked_from_the_next_bar() -> None:
+    # The buy limit fills at 98 and the low of 92 is under its stop-loss of 93.1, but the
+    # bar does not tell whether that low came after the fill.
+    prices = _bars(FLAT, (100, 101, 92, 96), (96, 97, 92, 93))
+    result = _run(prices, [1, 1, 1], limit=[98, NAN, NAN])
+    assert result.returns.iloc[0] == pytest.approx(96 / 98 - 1, rel=1e-12)
+    assert result.weights["A"].iloc[0] == 1.0
+    assert result.returns.iloc[1] == pytest.approx(93.1 / 96 - 1, rel=1e-12)
+    # A buy stop fills at 102; the high of 108 passes its take-profit of 107.1.
+    result = _run(_bars(FLAT, (100, 108, 99, 105)), [1, 1], stop=[102, NAN], tp=0.05)
+    assert result.returns.iloc[0] == pytest.approx(105 / 102 - 1, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("bar", "price"),
+    [
+        ((100, 106, 99, 104), 105),  # the stop-loss, 5% over the entry
+        ((100, 101, 89, 92), 90),  # the take-profit, 10% under it
+        ((107, 108, 103, 104), 107),  # opens over the stop-loss
+        ((100, 101, 94, 96), None),  # a long's stop-loss, not a short's
+    ],
+)
+def test_a_short_has_its_stop_loss_above_and_its_take_profit_below(
+    bar: tuple[float, float, float, float], price: float | None
+) -> None:
+    result = _run(_bars(FLAT, ENTRY, bar), [-1, -1, -1])
+    exit_ = bar[3] if price is None else price
+    assert result.returns.iloc[1] == pytest.approx(1 - exit_ / 100, rel=1e-12)
+    assert result.weights["A"].iloc[1] == (-1.0 if price is None else 0.0)
+
+
+@pytest.mark.parametrize(
+    ("weights", "held"),
+    [
+        ([1, 1, 1, 0, 1, 1, 1], [1, 0, 0, 0, 1, 1]),  # a target of zero re-arms it
+        ([1, 1, 1, -1, -1, -1, -1], [1, 0, 0, -1, -1, -1]),  # the other side enters
+        ([1, 1, 0.5, 0.5, 0.5, 0.5, 0.5], [1, 0, 0, 0, 0, 0]),  # a new size keeps it out
+    ],
+)
+def test_after_an_exit_the_ticker_stays_flat_until_a_target_of_zero_or_the_other_side(
+    weights: list[float], held: list[float]
+) -> None:
+    prices = _bars(FLAT, ENTRY, (100, 101, 94, 96), QUIET, QUIET, QUIET, QUIET)
+    result = _run(prices, weights)
+    assert list(result.weights["A"]) == held
+
+
+@pytest.mark.parametrize("weights", [[1, 0.5, 0.5], [0.5, 1, 1]])
+def test_resizing_keeps_the_entry_price(weights: list[float]) -> None:
+    # Entered at 100, resized at an open of 104: the stop-loss stays at 95, not 98.8.
+    result = _run(_bars(FLAT, ENTRY, (104, 105, 97, 100)), weights)
+    assert result.weights["A"].iloc[1] == weights[1]
+
+
+def test_an_exit_leaves_the_other_tickers_at_their_targets() -> None:
+    a = pd.DataFrame(
+        [FLAT, ENTRY, (100, 101, 94, 96), QUIET],
+        index=DATES[:4],
+        columns=["open", "high", "low", "close"],
+    )
+    frames = {f: pd.DataFrame({"A": a[f], "B": 100.0}) for f in a.columns}
+    prices = Prices(frames["open"], frames["close"], high=frames["high"], low=frames["low"])
+    weights = pd.DataFrame(0.5, index=DATES[:4], columns=["A", "B"])
+    distance = pd.DataFrame({"A": 0.05}, index=DATES[:4])
+    result = run(weights, prices, ZERO, orders=Orders(stop_loss=distance))
+    assert result.returns.iloc[1] == pytest.approx(0.5 * (95 / 100 - 1), rel=1e-12)
+    assert result.weights.iloc[1:].to_numpy().tolist() == [[0.0, 0.5], [0.0, 0.5]]
+
+
+def test_an_exit_pays_fees_and_slippage_on_its_notional_at_its_price() -> None:
+    costs = Costs(fee_bps=1.0, slippage_bps=5.0, borrow_bps=0.0)
+    rate = costs.rate
+    result = _run(_bars(FLAT, (100, 101, 94, 96)), [1, 1], costs=costs)
+    # The entry pays on the open's value, the exit on the position's value at 95.
+    assert result.returns.iloc[0] == pytest.approx(0.95 * (1 - rate) ** 2 - 1, rel=1e-12)
+    assert result.gross_returns.iloc[0] == pytest.approx(0.95 - 1, rel=1e-12)
+    assert result.costs.iloc[0] == pytest.approx(rate + (1 - rate) * rate * 0.95, rel=1e-12)
+    assert result.turnover.iloc[0] == pytest.approx(1 + 0.95 * (1 - rate), rel=1e-12)
+
+
+def test_the_opens_trade_comes_first_then_the_levels_then_an_order_inside_the_bar() -> None:
+    # A target of zero sells at the open, before the low reaches the stop-loss.
+    result = _run(_bars(FLAT, ENTRY, (100, 101, 94, 96)), [1, 0, 0])
+    assert result.returns.iloc[1] == 0.0
+    # A sell limit at 104 halves the position only if the stop-loss is not reached first.
+    prices = _bars(FLAT, ENTRY, (100, 105, 94, 100))
+    result = _run(prices, [1, 0.5, 0.5], limit=[NAN, 104, NAN])
+    assert result.returns.iloc[1] == pytest.approx(95 / 100 - 1, rel=1e-12)
+    assert result.weights["A"].iloc[1] == 0.0
+    prices = _bars(FLAT, ENTRY, (100, 105, 96, 100))
+    result = _run(prices, [1, 0.5, 0.5], limit=[NAN, 104, NAN])
+    assert result.weights["A"].iloc[1] == 0.5
+
+
+@pytest.mark.parametrize("field", ["stop_loss", "take_profit"])
+@pytest.mark.parametrize("value", [0.0, -0.05])
+def test_distances_must_be_above_zero(field: str, value: float) -> None:
+    prices = _bars(FLAT, ENTRY)
+    orders = Orders(**{field: _column([value, NAN])})
+    with pytest.raises(ValueError, match="stop-loss and take-profit distances must be above 0"):
+        run(_column([1, 1]), prices, ZERO, orders=orders)
+
+
+def test_levels_need_high_and_low_prices() -> None:
+    prices = _bars(FLAT, ENTRY, (100, 101, 94, 96))
+    without = Prices(open=prices.open, close=prices.close)
+    with pytest.raises(ValueError, match="high and low"):
+        _run(without, [1, 1, 1])
+    assert prices.high is not None
+    high = prices.high.copy()
+    high.iloc[2] = NAN
+    with pytest.raises(ValueError, match="order in A on 2024-01-04 without high and low"):
+        _run(replace(prices, high=high), [1, 1, 1])
+
+
+def _distances(prices: Prices, seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Stop-loss and take-profit distances of 0.2% to 3%, a quarter of them missing."""
+    rng = np.random.default_rng(seed)
+    shape = prices.close.shape
+
+    def distance() -> pd.DataFrame:
+        d = pd.DataFrame(rng.uniform(0.002, 0.03, shape), index=prices.close.index)
+        return d.where(rng.random(shape) > 0.25).set_axis(prices.close.columns, axis=1)
+
+    return distance(), distance()
+
+
+def simulate(
+    weights: pd.DataFrame,
+    prices: Prices,
+    orders: Orders,
+    cost_rate: float = 0.0,
+    borrow_bps: float = 0.0,
+) -> np.ndarray:
+    """Reference: shares and cash. At each open a position whose open is through its stop-
+    loss or take-profit, a distance from the price its opening trade filled at, is sold
+    there. A ticker that a level sold stays flat while its targets keep the side it had.
+    The others trade to the previous close's target of the open's value at the price where
+    their orders fill, or keep their shares. A position held from the open is then sold at
+    its stop-loss, else at its take-profit, if the bar reaches either, and an order inside
+    the bar then does not fill. Fees and slippage are paid on the notional at each price."""
+    assert prices.high is not None and prices.low is not None
+    o, h, lo, c = (
+        np.nan_to_num(f.to_numpy()) for f in (prices.open, prices.high, prices.low, prices.close)
+    )
+    assert orders.limit is not None and orders.stop is not None
+    assert orders.stop_loss is not None and orders.take_profit is not None
+    limit, stop = orders.limit.to_numpy(), orders.stop.to_numpy()
+    sl, tp = orders.stop_loss.to_numpy(), orders.take_profit.to_numpy()
+    w = weights.fillna(0.0).to_numpy()
+    rate = np.broadcast_to(np.asarray(prices.cash_rate, dtype=np.float64), len(o))
+    k = o.shape[1]
+    shares, entry, out = np.zeros(k), np.full(k, np.nan), np.zeros(k)
+    cash, value = 1.0, 1.0
+    returns = []
+
+    def levels(t: int, j: int, side: float, price: float) -> tuple[float, float]:
+        """The lower and the upper level on day t of a position on `side` entered at
+        `price`."""
+        if side > 0:
+            return price * (1 - sl[t - 1, j]), price * (1 + tp[t - 1, j])
+        return price * (1 - tp[t - 1, j]), price * (1 + sl[t - 1, j])
+
+    for t in range(1, len(o)):
+        held = shares * c[t - 1]
+        idle = value - np.abs(held).sum()
+        fee = borrow_bps / 1e4 / 252 * np.maximum(-held, 0.0).sum()
+        cash += rate[t - 1] * idle - fee
+        at_open = cash + shares @ o[t]
+
+        traded = 0.0
+        base = held / value
+        for j in range(k):
+            down, up = levels(t, j, np.sign(shares[j]), entry[j])
+            if shares[j] != 0 and (o[t, j] <= down or o[t, j] >= up):
+                traded += abs(shares[j] * o[t, j])
+                cash += shares[j] * o[t, j]
+                out[j], shares[j], entry[j], base[j] = np.sign(shares[j]), 0.0, np.nan, 0.0
+        goal = w[t - 1].copy()
+        for j in range(k):
+            if out[j] != 0 and goal[j] * out[j] > 0:
+                goal[j] = 0.0
+            else:
+                out[j] = 0.0
+        fills, exits = np.full(k, np.nan), np.full(k, np.nan)
+        for j in range(k):
+            side = np.sign(goal[j] - base[j])
+            lim, stp = limit[t - 1, j], stop[t - 1, j]
+            market = side == 0 or (np.isnan(lim) and np.isnan(stp))
+            if market or side * o[t, j] <= side * lim or side * o[t, j] >= side * stp:
+                fills[j] = o[t, j]
+            elif (h[t, j] >= stp) if side > 0 else (lo[t, j] <= stp):
+                fills[j] = stp
+            elif (lo[t, j] <= lim) if side > 0 else (h[t, j] >= lim):
+                fills[j] = lim
+            # The position held from the open, and the price its levels are measured from
+            if fills[j] == o[t, j]:
+                pos = goal[j]
+                same = np.sign(goal[j]) == np.sign(shares[j]) and shares[j] != 0
+                price = entry[j] if same else o[t, j]
+            else:
+                pos, price = shares[j], entry[j]
+            if pos != 0:
+                down, up = levels(t, j, np.sign(pos), price)
+                if lo[t, j] <= down if pos > 0 else h[t, j] >= up:
+                    exits[j] = down if pos > 0 else up
+                elif h[t, j] >= up if pos > 0 else lo[t, j] <= down:
+                    exits[j] = up if pos > 0 else down
+                if not np.isnan(exits[j]) and fills[j] != o[t, j]:
+                    fills[j] = np.nan
+        filled = ~np.isnan(fills)
+        p = np.where(filled, fills, 1.0)
+        traded += np.where(filled, np.abs(goal * at_open - shares * p), 0.0).sum()
+        cost = cost_rate * traded
+        with np.errstate(divide="ignore", invalid="ignore"):
+            new = np.where(goal != 0, goal * (at_open - cost) / p, 0.0)
+        new = np.where(filled, new, shares)
+        for j in range(k):
+            opened = new[j] != 0 and (shares[j] == 0 or np.sign(new[j]) != np.sign(shares[j]))
+            if opened:
+                entry[j] = fills[j]
+            elif new[j] == 0:
+                entry[j] = np.nan
+        cash += ((shares - new) * p).sum() - cost
+        shares = new
+        for j in range(k):
+            if not np.isnan(exits[j]) and shares[j] != 0:
+                proceeds = shares[j] * exits[j]
+                cash += proceeds - cost_rate * abs(proceeds)
+                out[j], shares[j], entry[j] = np.sign(shares[j]), 0.0, np.nan
+        new_value = cash + shares @ c[t]
+        returns.append(new_value / value - 1)
+        value = new_value
+    return np.array(returns)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_levels_match_share_simulation(seed: int) -> None:
+    weights, prices = _market(seed=seed)
+    rng = np.random.default_rng(seed + 100)
+    renewed = np.broadcast_to(rng.random((len(weights), 1)) > 0.5, weights.shape)
+    weights = weights.where(renewed).ffill().fillna(0.0)  # targets held a while
+
+    def around() -> pd.DataFrame:
+        price = prices.close * np.exp(rng.normal(0, 0.01, prices.close.shape))
+        return price.where(rng.random(prices.close.shape) > 2 / 3)
+
+    sl, tp = _distances(prices, seed)
+    orders = Orders(limit=around(), stop=around(), stop_loss=sl, take_profit=tp)
+    earning = replace(prices, cash_rate=0.0002)
+    result = run(weights, earning, Costs(borrow_bps=300.0), orders=orders, max_leverage=2.0)
+    expected = simulate(weights, earning, orders, Costs().rate, 300.0)
+    assert result.returns.to_numpy() == pytest.approx(expected, rel=1e-9, abs=1e-12)
+    # Levels sell positions and keep tickers flat while their targets are not.
+    plain = replace(orders, stop_loss=None, take_profit=None)
+    without = run(weights, earning, Costs(borrow_bps=300.0), orders=plain, max_leverage=2.0)
+    targets = weights.shift(1).iloc[1:].to_numpy() != 0
+    flat = [((r.weights.to_numpy() == 0) & targets).mean() for r in (result, without)]
+    assert flat[0] > flat[1] + 0.1
+
+
+@pytest.mark.parametrize("cut", [10, 47, 80, 118])
+def test_changing_todays_distances_or_later_bars_does_not_change_today(cut: int) -> None:
+    weights, prices, orders = _with_orders(seed=cut)
+    sl, tp = _distances(prices, cut)
+    orders = replace(orders, stop_loss=sl, take_profit=tp)
+    t = weights.index[cut]
+    changed = replace(orders, stop_loss=sl.copy(), take_profit=tp.copy())
+    assert changed.stop_loss is not None and changed.take_profit is not None
+    changed.stop_loss.loc[t:] *= 0.5
+    changed.take_profit.loc[t:] = np.nan
+    assert prices.high is not None and prices.low is not None
+    later = prices.close.index > t
+    moved = replace(prices, high=prices.high * 1.0, low=prices.low * 1.0)
+    assert moved.high is not None and moved.low is not None
+    moved.high.loc[later] *= 1.05
+    moved.low.loc[later] *= 0.95
+    a = run(weights, prices, orders=orders, max_leverage=3.0)
+    for other in (
+        run(weights, prices, orders=changed, max_leverage=3.0),
+        run(weights, moved, orders=orders, max_leverage=3.0),
+    ):
+        pd.testing.assert_frame_equal(_upto(a, t), _upto(other, t))
+        assert not a.returns.equals(other.returns)
+
+
+def _bracket_case(seed: int) -> tuple[pd.DataFrame, Prices, Costs, float, Orders]:
+    weights, prices, costs, lev, orders = _random_case(seed)
+    sl, tp = _distances(prices, seed + 1000)
+    return weights, prices, costs, lev, replace(orders, stop_loss=sl, take_profit=tp)
+
+
+def test_market_days_give_the_bits_of_stepping_through_every_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cases = [_bracket_case(seed) for seed in range(400)]
+    fast = [_bits(*case) for case in cases]
+    market_days = backtest._market_days
+
+    def every_day_stepped(*args: Any) -> tuple[np.ndarray, ...]:
+        *values, other = market_days(*args)
+        other[1:] = True
+        return (*values, other)
+
+    monkeypatch.setattr(backtest, "_market_days", every_day_stepped)
+    for i, (case, bits) in enumerate(zip(cases, fast, strict=True)):
+        assert _bits(*case) == bits, f"case {i}"
+    # Levels change most cases, so the cases test the days they act on.
+    plain = [_bits(*_random_case(seed)) for seed in range(400)]
+    assert sum(f != p for f, p in zip(fast, plain, strict=True)) > 200

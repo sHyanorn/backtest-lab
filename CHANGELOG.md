@@ -7,6 +7,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 ### Added
 
 - Limit and stop orders: a strategy's `orders` method returns `Orders(limit=..., stop=...)`, prices at which the targets of each close fill inside the next bar or leave the position as it is; a limit and a stop on one target are a bracket. Searches, walk-forward analysis, the post hoc analysis and the API's backtests use them, and `Prices` has `high` and `low` (D057)
+- Stop-loss and take-profit: `Orders(stop_loss=..., take_profit=...)` exits a position at a distance from its entry price, at the open when the open is through it, after which the ticker stays flat until its target is zero or on the other side (D065)
 
 ### Changed
 

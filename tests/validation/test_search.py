@@ -143,6 +143,31 @@ class SparseDipBuyer(DipBuyer):
 
 
 @dataclass(frozen=True)
+class StopLossBuyer(DipBuyer):
+    """DipBuyer whose positions exit `loss` under their entry price or `profit` over it."""
+
+    loss: float = 0.01
+    profit: float = 0.02
+
+    def orders(self, data: MarketData) -> Orders:
+        flat = self.weights(data) * 0
+        return replace(
+            super().orders(data), stop_loss=flat + self.loss, take_profit=flat + self.profit
+        )
+
+
+@dataclass(frozen=True)
+class PeekingStopBuyer(StopLossBuyer):
+    """StopLossBuyer with its stop-loss set from the next day's close, which no close
+    knows."""
+
+    def orders(self, data: MarketData) -> Orders:
+        close = data.prices.close[[self.ticker]]
+        loss = (close.shift(-1) / close - 1).abs() + 0.001
+        return replace(super().orders(data), stop_loss=loss.where(self.weights(data) > 0))
+
+
+@dataclass(frozen=True)
 class SlowCrossover(MovingAverageCrossover):
     """A crossover whose weights take `seconds` to compute in a worker process."""
 
@@ -227,12 +252,15 @@ def test_trials_are_backtests_aligned_on_the_latest_start() -> None:
 
 
 @pytest.mark.parametrize("processes", [1, 2])
-def test_trials_of_a_strategy_with_orders_fill_at_its_prices(processes: int) -> None:
+@pytest.mark.parametrize("cls", [DipBuyer, StopLossBuyer])
+def test_trials_of_a_strategy_with_orders_fill_at_its_prices(
+    processes: int, cls: type[DipBuyer]
+) -> None:
     data = synthetic_market(n=200)
     grid = Grid.of({"days": [10, 20], "dip": [0.002, 0.005]})
-    trials = run_grid(DipBuyer, grid, data, processes=processes)
+    trials = run_grid(cls, grid, data, processes=processes)
     for i, params in enumerate(trials.params):
-        strategy = DipBuyer(**params)  # type: ignore[arg-type]
+        strategy = cls(**params)  # type: ignore[arg-type]
         weights = strategy.weights(data)
         result = run(weights, data.prices, orders=strategy.orders(data))
         expected = result.returns.loc[trials.returns.index].to_numpy()
@@ -269,6 +297,14 @@ def test_a_search_refuses_order_prices_that_read_later_data_where_the_weights_ho
     strategy = AddOnBuyer(days=10)
     with pytest.raises(ValueError, match=f"^{re.escape(repr(strategy))} gives other limit prices"):
         run_grid(AddOnBuyer, Grid.of({"days": [10]}), synthetic_market(n=200), processes=1)
+
+
+def test_a_search_refuses_distances_that_read_later_data() -> None:
+    strategy = PeekingStopBuyer(days=10)
+    with pytest.raises(
+        ValueError, match=f"^{re.escape(repr(strategy))} gives other stop-loss distances"
+    ):
+        run_grid(PeekingStopBuyer, Grid.of({"days": [10]}), synthetic_market(n=200), processes=1)
 
 
 def test_a_search_refuses_orders_without_a_row_per_price_date_as_a_backtest_does() -> None:

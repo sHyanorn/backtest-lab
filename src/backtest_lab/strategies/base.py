@@ -96,7 +96,8 @@ class Strategy(Protocol):
 
 @runtime_checkable
 class Ordering(Protocol):
-    """A strategy whose targets fill at limit and stop prices (D057).
+    """A strategy whose targets fill at limit and stop prices (D057), or whose positions
+    exit at a stop-loss or take-profit distance from their entry price (D065).
 
     The prices of a close are set from data up to that close and, like signals, as
     multiples of adjusted prices, since back-adjustment rescales history (D013).
@@ -106,24 +107,30 @@ class Ordering(Protocol):
 
 
 def strategy_orders(strategy: object, data: MarketData) -> Orders | None:
-    """The strategy's limit and stop prices, or None for one that trades at the open."""
+    """The strategy's orders, or None for one that trades at the open."""
     return strategy.orders(data) if isinstance(strategy, Ordering) else None
 
 
 def run_strategy(strategy: Strategy, data: MarketData, costs: Costs) -> Result:
-    """Backtest of `strategy` on `data`, at its limit and stop prices if it states any."""
+    """Backtest of `strategy` on `data`, with its orders if it states any."""
     orders = strategy_orders(strategy, data)
     return run(strategy.weights(data), data.prices, costs, orders=orders)
 
 
 def _outputs(strategy: Strategy, data: MarketData) -> dict[str, pd.DataFrame | None]:
-    """The strategy's weights and its order prices, None where it states none, checked
+    """The strategy's weights and its orders' frames, None where it states none, checked
     as a backtest checks them."""
     weights = strategy.weights(data)
     orders = strategy_orders(strategy, data)
     check_frames(weights, orders, data.prices)
     orders = orders or Orders()
-    return {"weights": weights, "limit prices": orders.limit, "stop prices": orders.stop}
+    return {
+        "weights": weights,
+        "limit prices": orders.limit,
+        "stop prices": orders.stop,
+        "stop-loss distances": orders.stop_loss,
+        "take-profit distances": orders.take_profit,
+    }
 
 
 def _row(frame: pd.DataFrame | None, i: int) -> pd.Series:

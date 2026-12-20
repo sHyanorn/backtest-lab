@@ -127,7 +127,8 @@ class Prices:
 
 @dataclass(frozen=True)
 class Orders:
-    """Prices that make the targets decided at a close fill inside the next bar (D057).
+    """Prices that make the targets decided at a close fill inside the next bar (D057),
+    and distances at which the positions held on the next day exit (D065).
 
     Each frame has one row per price date and a column for any ticker; NaN, or a ticker
     without a column, trades at the open. The target of a cell is a buy if it is above the
@@ -137,10 +138,21 @@ class Orders:
     the bar reaches it and then at the limit, so a limit and a stop on one target are a
     bracket in which the stop counts first. An order that does not fill expires at that
     day's close and the position keeps its shares.
+
+    `stop_loss` and `take_profit` are fractions of a position's entry price, the price at
+    which the trade that opened it from zero or from the other side filled; resizing keeps
+    it. A long exits in full at its entry price times 1 - stop_loss or 1 + take_profit, a
+    short at 1 + stop_loss or 1 - take_profit: at the open when the open is through either,
+    else at the stop-loss when the bar reaches it and then at the take-profit. A position
+    entered at the open is checked from that bar, one entered inside the bar from the next,
+    and inside a bar the levels come before the target's own limit or stop. After an exit
+    the ticker stays flat until its target is zero or on the other side.
     """
 
     limit: pd.DataFrame | None = None
     stop: pd.DataFrame | None = None
+    stop_loss: pd.DataFrame | None = None
+    take_profit: pd.DataFrame | None = None
 
 
 @dataclass(frozen=True)
@@ -156,7 +168,7 @@ class Result:
     turnover: pd.Series  # sum of |weight change| traded at each open
     costs: pd.Series  # fraction of the open's value paid in fees and slippage
     borrow: pd.Series  # fraction of the previous close's value paid to borrow its shorts
-    weights: pd.DataFrame  # positions held from each day's open, or from each fill
+    weights: pd.DataFrame  # positions held from each day's open or fill, 0 after an exit
     start: pd.Timestamp | None  # first date whose return follows a valid signal
 
 
@@ -181,12 +193,17 @@ def _check_frame(frame: pd.DataFrame, prices: Prices, what: str) -> None:
 
 
 def check_frames(weights: pd.DataFrame, orders: Orders | None, prices: Prices) -> None:
-    """Raise the ValueError `run` raises for weights or order prices that do not have one
-    row per price date and a column only for tickers with prices."""
+    """Raise the ValueError `run` raises for weights or orders that do not have one row per
+    price date and a column only for tickers with prices, or for distances not above 0."""
     _check_frame(weights, prices, "weights")
-    for frame in (orders.limit, orders.stop) if orders is not None else ():
+    if orders is None:
+        return
+    for frame in (orders.limit, orders.stop, orders.stop_loss, orders.take_profit):
         if frame is not None:
             _check_frame(frame, prices, "orders")
+    for frame in (orders.stop_loss, orders.take_profit):
+        if frame is not None and (frame.to_numpy(dtype=np.float64) <= 0).any():
+            raise ValueError("stop-loss and take-profit distances must be above 0")
 
 
 def run(
@@ -210,7 +227,7 @@ def run(
     is flat, and tickers without a column have zero weight.
 
     With `orders`, a target trades at the price where its order fills inside the next bar,
-    or not at all (D057).
+    or not at all (D057), and a position exits at its stop-loss or take-profit (D065).
     """
     check_frames(weights, orders, prices)
     valid = weights.notna().all(axis=1).to_numpy()
@@ -232,10 +249,11 @@ def run(
     night[1:] = np.broadcast_to(np.asarray(prices.cash_rate, dtype=np.float64), n)[:-1]
     if orders is not None:
         fills = _fill_prices(orders, prices, valid, active)
-        f_on, cost, f_id, turnover, borrow, held = _run_orders(
-            w, o, c, fills, night, borrow_rate, costs.rate, max_leverage, prices, active
+        levels = _levels(orders, prices, valid, active)
+        f_on, cost, f_id, turnover, borrow, held, paid = _run_orders(
+            w, o, c, fills, levels, night, borrow_rate, costs.rate, max_leverage, prices, active
         )
-        return _result(f_on, cost, f_id, turnover, borrow, held, valid, prices, active)
+        return _result(f_on, cost, f_id, turnover, borrow, held, valid, prices, active, paid)
     # held[t]: weights traded at the open of day t (the target from close t-1)
     held = np.zeros((n, k))
     held[1:] = w[:-1]
@@ -274,16 +292,21 @@ def _result(
     valid: np.ndarray,
     prices: Prices,
     active: np.ndarray,
+    paid: np.ndarray | None = None,
 ) -> Result:
-    """The daily series from each day's overnight factor, cost and intraday factor."""
+    """The daily series from each day's overnight factor, cost and intraday factor, less
+    the costs `paid` inside the day as a fraction of the value after the open's trades."""
     tickers = prices.close.columns
     n = len(f_on)
+    exits = 0.0 if paid is None else paid
     # A day whose wealth reaches zero or below ends the backtest: -1, then flat.
-    ruin = (f_on <= 0) | (1 - cost <= 0) | (f_id <= 0)
+    ruin = (f_on <= 0) | (1 - cost <= 0) | (f_id - exits <= 0)
     ruin[0] = False
     with np.errstate(invalid="ignore"):
-        net = f_on * (1 - cost) * f_id - 1
+        net = f_on * (1 - cost) * (f_id - exits) - 1
         gross = f_on * f_id - 1
+    if paid is not None:
+        cost = cost + (1 - cost) * paid
     if ruin.any():
         day = int(np.argmax(ruin))
         net[day], gross[day] = -1.0, max(min(gross[day], 0.0), -1.0)
@@ -348,11 +371,27 @@ def _fill_prices(
     return buy, sell, blind
 
 
+def _levels(
+    orders: Orders, prices: Prices, valid: np.ndarray, active: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """The stop-loss and take-profit distances set at close t-1 for day t, NaN where none
+    is set, with each day's high and low; None for orders without distances."""
+    if orders.stop_loss is None and orders.take_profit is None:
+        return None
+    assert prices.high is not None and prices.low is not None  # as `_fill_prices` checks
+    loss = _order_prices(orders.stop_loss, prices, valid, active)
+    profit = _order_prices(orders.take_profit, prices, valid, active)
+    high = prices.high.to_numpy(dtype=np.float64)[:, active]
+    low = prices.low.to_numpy(dtype=np.float64)[:, active]
+    return loss, profit, high, low
+
+
 def _market_days(
     w: np.ndarray,
     o: np.ndarray,
     c: np.ndarray,
     fills: tuple[np.ndarray, np.ndarray, np.ndarray],
+    levels: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
     night: np.ndarray,
     borrow_rate: np.ndarray,
     rate: float,
@@ -360,12 +399,14 @@ def _market_days(
     tol: float,
 ) -> tuple[np.ndarray, ...]:
     """The step of `_run_orders` for every day at once, as if each were a market day, one
-    whose targets all fill at the open, that follows another: the weights it starts from
-    then depend only on the previous day's targets and prices.
+    whose targets all fill at the open and whose positions reach no stop-loss or
+    take-profit, that follows another: the weights it starts from then depend only on the
+    previous day's targets and prices.
 
-    Returns those weights, each day's factors and positions, and the days that are not
-    market days or that a step would refuse or end at. Sums run over the tickers in the
-    order the step adds them, so every value is the step's to the bit.
+    Returns those weights, each day's factors and positions, the entry price of each
+    position, NaN without `levels`, and the days that are not market days or that a step would
+    refuse or end at. Sums run over the tickers in the order the step adds them, so every
+    value is the step's to the bit.
     """
     n, k = c.shape
     buy, sell, blind = fills
@@ -416,8 +457,27 @@ def _market_days(
         ).any(axis=1)
         other |= ~(f > 0) | ~np.isfinite(f) | ~(kept < 1) | ~(g > 0)
         other |= after > np.maximum(max_leverage, before) + tol
+        entry = np.full((n, k), np.nan)
+        if levels is not None:
+            loss, profit, high, low = levels
+            held = now != 0
+            kept_side = ((d > 0) & (now > 0)) | ((d < 0) & (now < 0))
+            # Each position is entered at the open of the day it opens or changes side.
+            entry = pd.DataFrame(np.where(held & ~kept_side, o, np.nan)).ffill().to_numpy()
+            entry = np.where(held, entry, np.nan)
+            lower = entry * (1 - np.where(now > 0, loss, profit))
+            upper = entry * (1 + np.where(now > 0, profit, loss))
+            other |= (
+                held
+                & ~(np.isnan(loss) & np.isnan(profit))
+                & (
+                    (np.fmin(o, low) <= lower)
+                    | (np.fmax(o, high) >= upper)
+                    | ~(np.isfinite(high) & np.isfinite(low))
+                )
+            ).any(axis=1)
     other[0] = False
-    return d, f, fee, traded, kept, g, now, other
+    return d, f, fee, traded, kept, g, now, entry, other
 
 
 def _run_orders(
@@ -425,42 +485,60 @@ def _run_orders(
     o: np.ndarray,
     c: np.ndarray,
     fills: tuple[np.ndarray, np.ndarray, np.ndarray],
+    levels: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
     night: np.ndarray,
     borrow_rate: np.ndarray,
     rate: float,
     max_leverage: float,
     prices: Prices,
     active: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The factors of `run`, a day at a time where an order acts, since whether a target
-    fills depends on the weights its order starts from.
+) -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
+]:
+    """The factors of `run`, a day at a time where an order or a level acts, since whether
+    a target fills depends on the weights its order starts from.
 
     A position whose weight at the open was a and that fills at price p was worth
     a(p/o - 1) more at the fill than at the open; it then trades to its target of the
     open's value after costs and earns c/p - 1. A position whose order does not fill keeps
     its shares, so a day whose fills would take gross exposure above `max_leverage` beside
-    such a position is refused. Runs of market days that follow a market day take their
-    values from `_market_days`; the others are stepped in plain floats, since numpy's
-    overhead on a few tickers dominates a day.
+    such a position is refused. With `levels`, a position held from the open is sold at its
+    stop-loss or take-profit as `Orders` says, and the fees and slippage of that sale are
+    returned as a fraction of the value after the open's trades, or None without levels.
+    Runs of market days that follow a market day take their values from `_market_days`;
+    the others are stepped in plain floats, since numpy's overhead on a few tickers
+    dominates a day.
     """
     n, k = c.shape
     buy, sell, blind = fills
-    market_d, f_on, borrow, turnover, cost, f_id, held, other = _market_days(
-        w, o, c, fills, night, borrow_rate, rate, max_leverage, LEVERAGE_TOL
+    market_d, f_on, borrow, turnover, cost, f_id, held, market_entry, other = _market_days(
+        w, o, c, fills, levels, night, borrow_rate, rate, max_leverage, LEVERAGE_TOL
     )
     f_on[0], borrow[0], turnover[0], cost[0], f_id[0] = 1.0, 0.0, 0.0, 0.0, 1.0
     held[0] = 0.0
+    paid = None if levels is None else np.zeros(n)
     # A market day's weights carry the sign of a zero only through a factor above 0.
     grows = (f_id > 0).tolist()
     stops = np.flatnonzero(other).tolist()
     fee_rate, nights = borrow_rate.tolist(), night.tolist()
     tickers = range(k)
+    # Each position's entry price, and the side of a position a level sold while its
+    # targets keep that side
+    entry, out = [math.nan] * k, [0.0] * k
 
     def missing(j: int, t: int, what: str, lacking: str) -> ValueError:
         return ValueError(
             f"{what} in {prices.close.columns[active[j]]} on "
             f"{prices.close.index[t]:%Y-%m-%d} without {lacking} prices"
         )
+
+    def bounds(t: int, j: int, side: float, price: float) -> tuple[float, float]:
+        """The lower and upper level on day t of a position on `side` entered at `price`."""
+        assert levels is not None
+        loss, profit = levels[0][t, j], levels[1][t, j]
+        if side > 0:
+            return price * (1 - loss), price * (1 + profit)
+        return price * (1 - profit), price * (1 + loss)
 
     def step(t: int, d: list[float]) -> list[float] | None:
         """Day t from the weights `d` at the previous close; None where the run ends."""
@@ -484,9 +562,25 @@ def _run_orders(
         if f <= 0:
             return None
         a, fill, gain, traded = [0.0] * k, [math.nan] * k, [1.0] * k, 0.0
+        goals, sold, opened = target.copy(), [math.nan] * k, [False] * k
         for j in tickers:
             a[j] = d[j] * (1 + on[j]) / f
-            side = target[j] - d[j]
+            goal, base = target[j], d[j]
+            if levels is not None:
+                if base != 0:
+                    # A level the open is through sells the position there.
+                    lower, upper = bounds(t, j, base, entry[j])
+                    if op[j] <= lower or op[j] >= upper:
+                        traded += abs(a[j])
+                        out[j] = 1.0 if base > 0 else -1.0
+                        a[j], base, entry[j] = 0.0, 0.0, math.nan
+                if out[j] != 0:
+                    if goal * out[j] > 0:
+                        goal = 0.0
+                    else:
+                        out[j] = 0.0
+                goals[j] = goal
+            side = goal - base
             if side > 0:
                 fill[j] = buys[j]
             elif side < 0:
@@ -495,12 +589,30 @@ def _run_orders(
                 fill[j] = op[j]
             if side != 0 and blinds[j]:
                 raise missing(j, t, "order", "high and low")
-            if target[j] != 0 and not math.isfinite(op[j]):
+            if goal != 0 and not math.isfinite(op[j]):
                 raise missing(j, t, "position", "intraday")
+            if levels is not None:
+                # The position held from the open, after a trade there, and its entry price
+                at_open = fill[j] == op[j]
+                position = goal if at_open else a[j]
+                same = (base > 0 and goal > 0) or (base < 0 and goal < 0)
+                price = entry[j] if same or not at_open else op[j]
+                lower, upper = bounds(t, j, position, price)
+                if position != 0 and (lower == lower or upper == upper):
+                    high, low = levels[2][t, j], levels[3][t, j]
+                    if not (math.isfinite(high) and math.isfinite(low)):
+                        raise missing(j, t, "order", "high and low")
+                    if position > 0:
+                        sold[j] = lower if low <= lower else upper if high >= upper else math.nan
+                    else:
+                        sold[j] = upper if high >= upper else lower if low <= lower else math.nan
+                    if sold[j] == sold[j] and not at_open:
+                        fill[j] = math.nan  # the order inside the bar comes after the level
+                opened[j] = fill[j] == fill[j] and goal != 0 and not same
             if fill[j] == fill[j]:  # filled
                 if a[j] != 0:
                     gain[j] = fill[j] / op[j]
-                traded += abs(target[j] - a[j] * gain[j])
+                traded += abs(goals[j] - a[j] * gain[j])
         turnover[t] = traded
         cost[t] = kept = rate * traded
         if kept >= 1:
@@ -509,11 +621,12 @@ def _run_orders(
         r = [0.0] * k
         for j in tickers:
             filled = fill[j] == fill[j]
-            now[j] = target[j] if filled else a[j] / (1 - kept)
+            now[j] = goals[j] if filled else a[j] / (1 - kept)
             before += abs(a[j]) / (1 - kept)
             after += abs(now[j])
             if now[j] != 0:
-                r[j] = cl[j] / (fill[j] if filled else op[j]) - 1
+                end = cl[j] if sold[j] != sold[j] else sold[j]
+                r[j] = end / (fill[j] if filled else op[j]) - 1
                 if not math.isfinite(r[j]):
                     raise missing(j, t, "position", "intraday")
                 intraday += now[j] * r[j]
@@ -525,9 +638,34 @@ def _run_orders(
                 "where an order that did not fill kept a position beside the targets that did"
             )
         f_id[t] = g = 1 + intraday + moved / (1 - kept)
-        if g <= 0:
+        x = 0.0
+        if paid is not None:
+            for j in tickers:
+                if sold[j] == sold[j] and now[j] != 0:
+                    sale = abs(now[j]) * sold[j] / op[j]
+                    x += rate * sale
+                    turnover[t] += (1 - kept) * sale
+                    out[j] = 1.0 if now[j] > 0 else -1.0
+                    held[t, j] = now[j] = 0.0
+                if now[j] == 0:
+                    entry[j] = math.nan
+                elif opened[j]:
+                    entry[j] = fill[j]
+            paid[t] = x
+        if g - x <= 0:
             return None
-        return [now[j] * (1 + r[j]) / g for j in tickers]
+        return [now[j] * (1 + r[j]) / (g - x) for j in tickers]
+
+    def rejoins(t: int, d: list[float]) -> bool:
+        """Whether the weights `d` at close t-1, and the entry prices and exits after it,
+        are those of the market days."""
+        if np.array(d).tobytes() != market_d[t].tobytes():
+            return False
+        if levels is None:
+            return True
+        known = market_entry[t - 1].tolist()
+        same = all(x == y or (x != x and y != y) for x, y in zip(entry, known, strict=True))
+        return same and not any(out)
 
     t, d = 1, [0.0] * k
     while t < n:
@@ -537,16 +675,20 @@ def _run_orders(
             break
         t = stops[i]
         d = market_d[t].tolist()
+        if levels is not None:
+            entry, out = market_entry[t - 1].tolist(), [0.0] * k
         while t < n:
             stepped = step(t, d)
             if stepped is None:
                 f_on[t + 1 :], borrow[t + 1 :], turnover[t + 1 :] = 1.0, 0.0, 0.0
                 cost[t + 1 :], f_id[t + 1 :], held[t + 1 :] = 0.0, 1.0, 0.0
-                return f_on, cost, f_id, turnover, borrow, held
+                if paid is not None:
+                    paid[t + 1 :] = 0.0
+                return f_on, cost, f_id, turnover, borrow, held, paid
             d, t = stepped, t + 1
-            if t < n and grows[t - 1] and np.array(d).tobytes() == market_d[t].tobytes():
+            if t < n and grows[t - 1] and rejoins(t, d):
                 break
-    return f_on, cost, f_id, turnover, borrow, held
+    return f_on, cost, f_id, turnover, borrow, held, paid
 
 
 def _require_prices(

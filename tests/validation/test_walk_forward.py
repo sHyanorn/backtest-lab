@@ -13,7 +13,7 @@ from backtest_lab.validation.search import Grid, run_grid
 from backtest_lab.validation.selection import best_trial
 from backtest_lab.validation.walk_forward import holdout, walk_forward, window_bounds
 from tests.factories import synthetic_market
-from tests.validation.test_search import DipBuyer
+from tests.validation.test_search import DipBuyer, StopLossBuyer
 
 
 def _matrix(t: int, n: int, seed: int) -> pd.DataFrame:
@@ -126,11 +126,12 @@ def test_stitched_series_pays_the_trials_costs() -> None:
     np.testing.assert_allclose(result.returns.iloc[1:], expected.iloc[1:], rtol=0, atol=1e-15)
 
 
-def test_stitched_series_fills_at_the_trials_order_prices() -> None:
+@pytest.mark.parametrize("cls", [DipBuyer, StopLossBuyer])
+def test_stitched_series_fills_at_the_trials_order_prices(cls: type[DipBuyer]) -> None:
     data = synthetic_market(n=600, seed=5)
-    trials = run_grid(DipBuyer, Grid.of({"days": [20], "dip": [0.005]}), data, processes=1)
+    trials = run_grid(cls, Grid.of({"days": [20], "dip": [0.005]}), data, processes=1)
     result = walk_forward(trials, data, is_len=200, oos_len=100, anchored=False)
-    strategy = DipBuyer(days=20, dip=0.005)
+    strategy = cls(days=20, dip=0.005)
     # The OOS days' targets, set at the closes before them; the others are flat.
     dates = data.prices.close.index
     rows = dates.get_indexer(result.returns.index) - 1
@@ -141,6 +142,10 @@ def test_stitched_series_fills_at_the_trials_order_prices() -> None:
     np.testing.assert_array_equal(result.returns.to_numpy(), oos.to_numpy())
     at_open = run(targets, data.prices, trials.costs).returns.loc[result.returns.index]
     assert not np.array_equal(oos.to_numpy(), at_open.to_numpy())
+    # Without stop-loss and take-profit distances, StopLossBuyer is DipBuyer.
+    limits = replace(strategy.orders(data), stop_loss=None, take_profit=None)
+    plain = run(targets, data.prices, trials.costs, orders=limits).returns
+    assert np.array_equal(oos.to_numpy(), plain.loc[oos.index].to_numpy()) == (cls is DipBuyer)
 
 
 def test_anchored_windows_start_at_the_first_row() -> None:

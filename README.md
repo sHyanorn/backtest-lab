@@ -136,6 +136,18 @@ A strategy can also trade at limit and stop prices with an `orders` method. Orde
 
 The limit is on every day whose target is long, and it acts only while the strategy is flat, as an entry; a day whose target is flat has no price, so the exit trades at the open. Order prices, like signals, are multiples of adjusted prices, since back-adjustment rescales history. Orders need each day's high and low, which `load_prices` gives.
 
+`Orders` also takes `stop_loss` and `take_profit`, frames laid out the same way that give at each close a distance for the positions held on the next day, as a fraction of the entry price; NaN sets none ([D065](docs/DECISIONS.md#d065-stop-loss-and-take-profit-from-the-entry-price)). The entry price is the fill, before costs, of the trade that opened the position from zero or from the other side, and resizing keeps it. A long exits in full at the entry price times 1 - stop_loss or 1 + take_profit, a short at 1 + stop_loss or 1 - take_profit: at the open when the open is through either, else where the bar reaches one, the stop-loss first. A position entered at the open is checked from that bar and one filled inside the bar from the next, and inside a bar the levels come before the target's own limit or stop. The exit pays fees and slippage on its notional at its price. After an exit the ticker stays flat until its target is zero or on the other side. A target of zero re-arms it: the next nonzero target enters at the next open as usual. A target on the other side enters that side at the next open. A target that changes size but keeps its side stays flat. This method keeps the entry limit and exits 5% under the fill or 10% over it:
+
+```python
+    def orders(self, data: MarketData) -> Orders:
+        close = data.prices.close[[self.ticker]]
+        return Orders(
+            limit=(close * 0.995).where(self.weights(data) > 0),
+            stop_loss=close * 0 + 0.05,
+            take_profit=close * 0 + 0.10,
+        )
+```
+
 Tests and checks:
 
 ```bash
@@ -156,7 +168,7 @@ npx playwright install chromium && npm run e2e
 - The demo trades SPY only. The individual stocks in the data were chosen because they exist today: survivorship bias ([D009](docs/DECISIONS.md#d009-instrument-universe)).
 - Cash earns nothing by default. `MarketData.with_cash_rate` and a sweep's `cash_rate` set a daily rate or the 3-month Treasury rate of each day (`"DGS3MO"`), which reports record ([D015](docs/DECISIONS.md#d015-cash-shorting-and-leverage), [D051](docs/DECISIONS.md#d051-interest-on-cash), [D052](docs/DECISIONS.md#d052-cash-at-the-3-month-treasury-rate-of-each-day)).
 - Shorts pay 25 bps a year on their value by default, the cost to borrow D'Avolio (2002) finds across a lender's loans; `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` set one rate or a rate for each ticker shorted. The registered studies pay none ([D056](docs/DECISIONS.md#d056-shorts-pay-a-borrow-fee)).
-- Strategies do not see their fills: targets and order prices come from the data alone, so a stop set from an entry's fill price, or staying out after a stop, must be worked out from the bars. Orders last one day ([D057](docs/DECISIONS.md#d057-limit-and-stop-orders)).
+- Strategies do not see their fills: targets and order prices come from the data alone, and only a stop-loss or take-profit is measured from an entry's fill ([D065](docs/DECISIONS.md#d065-stop-loss-and-take-profit-from-the-entry-price)). Orders last one day ([D057](docs/DECISIONS.md#d057-limit-and-stop-orders)).
 - Macro data is the latest revised vintage ([D010](docs/DECISIONS.md#d010-macro-publication-lag-and-revisions)).
 - The API has no authentication, so keep it on 127.0.0.1 ([D016](docs/DECISIONS.md#d016-api-scope-and-data)).
 
