@@ -4,8 +4,9 @@ Usage: python -m backtest_lab.data.update [--data-dir data] [--full]
        python -m backtest_lab.data.update [--data-dir data] --csv FILE [FILE ...]
 
 With --csv, each file's prices are stored under the ticker its name gives (XYZ.csv is
-XYZ) and checked instead of fetching (D050). Exits non-zero if any fetch failed, a CSV
-file was refused or any quality check found an error.
+XYZ) and checked instead of fetching, and every warning is printed with the errors
+(D050). Exits non-zero if any fetch failed, a CSV file was refused or any quality check
+found an error.
 
 CPIAUCSL and UNRATE come from the BLS API, which answers about 25 queries a day from one
 address. A run asks it 8 (9 from 2027), so one address can run the update twice a day,
@@ -124,9 +125,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     print(f"errors: {report['errors']}, warnings: {report['warnings']}, report: {path}")
+    # An import prints its warnings too, such as the jump of a split its prices ignore.
     for issue in report["issues"]:
-        if issue["severity"] == "error":
-            print(f"ERROR {issue['check']} {issue['symbol']} {issue['date']}: {issue['detail']}")
+        if issue["severity"] == "error" or args.csv:
+            severity = issue["severity"].upper()
+            print(
+                f"{severity} {issue['check']} {issue['symbol']} {issue['date']}: {issue['detail']}"
+            )
     for source, reason in report["fetch_failures"].items():
         print(f"FETCH FAILED {source}: {reason}")
     return 0 if report["ok"] else 1

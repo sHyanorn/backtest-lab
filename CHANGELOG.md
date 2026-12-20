@@ -16,6 +16,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ### Fixed
 
+- `data.update --csv` prints every warning with the errors, naming the check, the ticker and the date, where it printed only the count of warnings, so an unadjusted split's jump went unseen (D050)
 - A macro series fails at once, naming the series and the host, when its download answers 403 or the BLS API answers that its daily limit is reached, and the update carries on with the other series; other errors are retried for 30 s, and requests name the project in their user agent (D058, D062, D063)
 
 ## [0.2.0] - 2026-12-19

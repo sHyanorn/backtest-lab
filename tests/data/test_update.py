@@ -147,13 +147,31 @@ def test_a_csv_that_breaks_the_format_is_refused(
     assert not (tmp_path / "data").exists()  # nothing is stored
 
 
-def test_csv_prices_pass_the_quality_checks(tmp_path: Path) -> None:
+def test_csv_prices_pass_the_quality_checks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert _import(tmp_path, "XYZ.csv", GOOD) == 0
     report = json.loads((tmp_path / "data" / "reports" / "quality.json").read_text("utf-8"))
     assert report["ok"] is True
+    capsys.readouterr()
     high_below_close = GOOD + "2024-01-04,10.8,11,10,11.5\n"
     assert _import(tmp_path, "XYZ.csv", high_below_close) == 1
     report = json.loads((tmp_path / "data" / "reports" / "quality.json").read_text("utf-8"))
     assert [(i["check"], i["symbol"], i["date"]) for i in report["issues"]] == [
         ("ohlc", "XYZ", "2024-01-04")
+    ]
+    assert "ERROR ohlc XYZ 2024-01-04: open/close outside low-high\n" in capsys.readouterr().out
+
+
+def test_a_csv_import_prints_its_warnings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A 2:1 split the file does not adjust for halves the prices from its day on.
+    bars = _bars(synthetic_market(n=300, seed=4).prices)
+    split = bars["date"].iloc[150]
+    before = bars["date"] < split
+    bars.loc[before, ["open", "high", "low", "close"]] *= 2
+    assert _import(tmp_path, "XYZ.csv", bars.to_csv(index=False)) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        f"WARNING jump XYZ {split}: log return -0.685"
     ]
