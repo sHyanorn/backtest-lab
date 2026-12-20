@@ -296,14 +296,22 @@ def _start_pool(workers: int, data: MarketData, costs: Costs) -> ProcessPoolExec
 
 
 def _terminate_workers(pool: ProcessPoolExecutor) -> None:
-    """`pool.terminate_workers()`, which Python 3.14 added."""
+    """`pool.terminate_workers()`, which Python 3.14 added, then closing this process's
+    end of the pipe the workers send their results through."""
+    results = pool._result_queue
     if sys.version_info >= (3, 14):
         pool.terminate_workers()
-        return
-    started = list(pool._processes.values())
-    pool.shutdown(wait=False, cancel_futures=True)
-    for proc in started:
-        proc.terminate()
+    else:
+        started = list(pool._processes.values())
+        pool.shutdown(wait=False, cancel_futures=True)
+        for proc in started:
+            proc.terminate()
+    # A worker terminated while it sends a result leaves part of it in the pipe. The
+    # pool's thread then waits for the rest, which never comes while this process holds
+    # the pipe's write end, and Python waits for that thread at exit. Closing the private
+    # `_result_queue._writer` here lets the thread read end of file once the workers are
+    # gone; waiting for the running trials to finish instead could take as long as a trial.
+    results._writer.close()  # type: ignore[attr-defined]
 
 
 def run_grid(

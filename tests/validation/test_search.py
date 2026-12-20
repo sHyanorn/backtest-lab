@@ -55,6 +55,39 @@ assert two.starts == one.starts
 """
 
 
+# Each trial takes a second in a worker. The cancel keeps the interpreter lock for 3 s, so
+# the pool's thread cannot read the result a worker sends meanwhile, and the worker is
+# terminated while it sends it.
+CANCEL = """
+import sys
+import time
+
+from backtest_lab.validation.search import Grid, GridCancelled, run_grid
+from tests.factories import synthetic_market
+from tests.validation.test_search import SlowCrossover
+
+
+def busy(seconds):
+    sys.setswitchinterval(seconds)
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        pass
+    return True
+
+
+try:
+    run_grid(
+        SlowCrossover,
+        Grid.of({"fast": [2, 3, 4, 5]}, {"slow": 300, "seconds": 1}),
+        synthetic_market(n=100_000),
+        processes=2,
+        cancel=lambda: busy(3),
+    )
+except GridCancelled:
+    pass
+"""
+
+
 @dataclass(frozen=True)
 class DipBuyer:
     """Long above the average, entering at a limit under the last close (D057)."""
@@ -89,12 +122,13 @@ class LowBuyer(DipBuyer):
 
 @dataclass(frozen=True)
 class SlowCrossover(MovingAverageCrossover):
-    """A crossover whose weights take `seconds` to compute."""
+    """A crossover whose weights take `seconds` to compute in a worker process."""
 
     seconds: int = 0
 
     def weights(self, data: MarketData) -> pd.DataFrame:
-        time.sleep(self.seconds)
+        if multiprocessing.parent_process() is not None:
+            time.sleep(self.seconds)
         return super().weights(data)
 
 
@@ -335,6 +369,19 @@ def test_cancel_terminates_trials_already_handed_out() -> None:
         run_grid(SlowCrossover, grid, synthetic_market(n=100), processes=2, cancel=lambda: True)
     assert time.monotonic() - started < 30
     assert multiprocessing.active_children() == []
+
+
+def test_python_exits_after_a_cancel_that_terminates_a_worker_sending_results() -> None:
+    runs = [subprocess.Popen([sys.executable, "-c", CANCEL], cwd=ROOT) for _ in range(2)]
+    deadline = time.monotonic() + 25
+    exits = []
+    for proc in runs:
+        try:
+            exits.append(proc.wait(timeout=max(0.0, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            exits.append(proc.wait())
+    assert exits == [0, 0]
 
 
 def test_grid_size_is_exact_without_listing_the_trials() -> None:
