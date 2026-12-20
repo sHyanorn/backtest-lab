@@ -136,36 +136,37 @@ def trading_days(frames: Mapping[str, pd.DataFrame]) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(present.index[share >= GAP_SHARE])
 
 
-def weekday_gaps(frames: Mapping[str, pd.DataFrame]) -> pd.DatetimeIndex:
-    """The weekdays inside a frame's dates in a run of at least GAP_WEEKDAYS without its bar."""
-    gaps = pd.DatetimeIndex([])
-    for df in frames.values():
+def weekday_gaps(frames: Mapping[str, pd.DataFrame]) -> dict[str, pd.DatetimeIndex]:
+    """By ticker, the weekdays inside its dates in a run of at least GAP_WEEKDAYS without
+    its bar."""
+    gaps = {}
+    for ticker, df in frames.items():
         if df.empty:
             continue
         weekdays = pd.bdate_range(df.index.min(), df.index.max())
         absent = ~weekdays.isin(df.index)
         run = np.cumsum(~absent)  # the bars before each weekday name the run it is in
         long = absent & (np.bincount(run, weights=absent)[run] >= GAP_WEEKDAYS)
-        gaps = gaps.union(weekdays[long])
+        gaps[ticker] = weekdays[long]
     return gaps
 
 
 def check_prices(
-    frames: Mapping[str, pd.DataFrame], calendar: pd.DatetimeIndex | None = None
+    frames: Mapping[str, pd.DataFrame], calendar: Mapping[str, pd.DatetimeIndex] | None = None
 ) -> list[Issue]:
-    """Check normalized price frames keyed by ticker. A date is a trading day if it is in
-    `calendar` or at least GAP_SHARE of the tickers trading at the time have a bar."""
+    """Check normalized price frames keyed by ticker. A date is a trading day of a ticker if
+    it is in the ticker's `calendar` or at least GAP_SHARE of the tickers trading at the
+    time have a bar."""
     issues = [
         Issue("empty", Severity.ERROR, t, None, "no rows") for t, df in frames.items() if df.empty
     ]
     frames = {t: df for t, df in frames.items() if not df.empty}
     if not frames:
         return issues
-    trading = trading_days(frames)
-    if calendar is not None:
-        trading = trading.union(calendar)
+    shared = trading_days(frames)
     latest = max(df.index.max() for df in frames.values())
     for ticker, df in frames.items():
+        trading = shared.union(calendar[ticker]) if calendar else shared
         issues += _check_ticker(ticker, df, trading)
         if df.index.has_duplicates:
             continue

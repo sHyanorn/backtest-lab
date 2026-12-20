@@ -108,12 +108,13 @@ def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
     """Read and check the prices of every CSV file, then store them if none has an error."""
     frames = {path.stem: prices.read_csv(path) for path in files}
     # The dates of the prices already stored are trading days too, so one file's missing
-    # days are found; with none stored, a run of weekdays without a bar is taken as a gap.
+    # days are found; with none stored, a run of weekdays without a file's bar is a gap of
+    # that file alone, since such a run can hold holidays.
     stored = {
         path.stem: pd.read_parquet(path, columns=["date"]).set_index("date")
         for path in sorted((raw_dir(data_dir) / "prices").glob("*.parquet"))
     }
-    calendar = trading_days(stored) if stored else weekday_gaps(frames)
+    calendar = dict.fromkeys(frames, trading_days(stored)) if stored else weekday_gaps(frames)
     # A file that ends before the others covers the range its user chose, such as that of
     # a delisted stock, so it is only a warning here.
     issues = [

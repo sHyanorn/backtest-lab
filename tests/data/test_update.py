@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from pandas.tseries.holiday import USFederalHolidayCalendar
 
 from backtest_lab.data import update
 from backtest_lab.data.fetch import FetchError
@@ -269,20 +270,48 @@ def _gaps(out: str) -> list[str]:
     return [line for line in out.splitlines() if line.startswith("WARNING gap")]
 
 
-@pytest.mark.parametrize("stored", [True, False], ids=["spy_stored", "nothing_stored"])
+@pytest.mark.parametrize(
+    ("stored", "days"),
+    [(True, 1), (True, 2), (True, 5), (False, 3), (False, 5)],
+    ids=["spy_stored-1", "spy_stored-2", "spy_stored-5", "nothing_stored-3", "nothing_stored-5"],
+)
 def test_a_csv_missing_trading_days_is_imported_with_a_gap_warning(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], stored: bool
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], stored: bool, days: int
 ) -> None:
     bars = _bars(synthetic_market(n=300, seed=4).prices)
     if stored:
         assert _import(tmp_path, "SPY.csv", bars.to_csv(index=False)) == 0
         capsys.readouterr()
-    missing = bars["date"].iloc[150:155]
-    assert _import(tmp_path, "H5.csv", bars.drop(index=missing.index).to_csv(index=False)) == 0
+    missing = bars["date"].iloc[150 : 150 + days]
+    assert _import(tmp_path, "GAP.csv", bars.drop(index=missing.index).to_csv(index=False)) == 0
     assert _gaps(capsys.readouterr().out) == [
-        f"WARNING gap H5 {day}: no bar on a trading day" for day in missing
+        f"WARNING gap GAP {day}: no bar on a trading day" for day in missing
     ]
-    assert load_prices(connect(raw_dir(tmp_path / "data")), ["H5"]).close.notna().sum().sum() == 295
+    stored_bars = load_prices(connect(raw_dir(tmp_path / "data")), ["GAP"]).close.notna()
+    assert stored_bars.sum().sum() == 300 - days
+
+
+def test_a_complete_csv_has_no_gap_warning_on_the_holidays_another_file_misses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A market closed on the US federal holidays, and a file without its bars from
+    # November 2023 to January 2024, a run of weekdays that holds five of them.
+    holidays = USFederalHolidayCalendar().holidays("2023-01-01", "2024-12-31")
+    days = pd.bdate_range("2023-01-03", "2024-12-31", freq="C", holidays=holidays.tolist())
+    bars = _bars(synthetic_market(n=len(days), seed=4).prices)
+    bars["date"] = days.strftime("%Y-%m-%d")
+    missing = bars[bars["date"] >= "2023-11-01"].iloc[:63]
+    (tmp_path / "ALL.csv").write_text(bars.to_csv(index=False), encoding="utf-8")
+    (tmp_path / "H63.csv").write_text(
+        bars.drop(index=missing.index).to_csv(index=False), encoding="utf-8"
+    )
+    files = [str(tmp_path / "ALL.csv"), str(tmp_path / "H63.csv")]
+    assert update.main(["--data-dir", str(tmp_path / "data"), "--csv", *files]) == 0
+    run = pd.bdate_range(missing["date"].iloc[0], missing["date"].iloc[-1])
+    assert len(run) == 68
+    assert _gaps(capsys.readouterr().out) == [
+        f"WARNING gap H63 {day:%Y-%m-%d}: no bar on a trading day" for day in run
+    ]
 
 
 @pytest.mark.parametrize("stored", [True, False], ids=["spy_stored", "nothing_stored"])
