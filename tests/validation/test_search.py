@@ -121,6 +121,15 @@ class LowBuyer(DipBuyer):
 
 
 @dataclass(frozen=True)
+class SparseDipBuyer(DipBuyer):
+    """DipBuyer whose limit frame has rows only for the closes that set a limit."""
+
+    def orders(self, data: MarketData) -> Orders:
+        limit = data.prices.close[[self.ticker]] * (1 - self.dip)
+        return Orders(limit=limit.where(self.weights(data) > 0).dropna())
+
+
+@dataclass(frozen=True)
 class SlowCrossover(MovingAverageCrossover):
     """A crossover whose weights take `seconds` to compute in a worker process."""
 
@@ -240,6 +249,11 @@ def test_a_search_refuses_order_prices_that_read_later_data() -> None:
         f" {{'SPY': {next_low!r}}}"
     )
     assert calls == []  # before any trial
+
+
+def test_a_search_refuses_orders_without_a_row_per_price_date_as_a_backtest_does() -> None:
+    with pytest.raises(ValueError, match=r"^orders must have one row per price date$"):
+        run_grid(SparseDipBuyer, Grid.of({"days": [20]}), synthetic_market(n=300), processes=1)
 
 
 def test_results_do_not_depend_on_the_number_of_processes() -> None:

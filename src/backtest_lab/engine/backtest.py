@@ -172,12 +172,21 @@ def _borrow_rate(costs: Costs, tickers: pd.Index, short: np.ndarray) -> np.ndarr
     return np.array([borrow.get(t, 0.0) / 1e4 / ANNUALIZATION for t in tickers])
 
 
-def _check_weights(weights: pd.DataFrame, prices: Prices) -> None:
-    unknown = weights.columns.difference(prices.close.columns)
+def _check_frame(frame: pd.DataFrame, prices: Prices, what: str) -> None:
+    unknown = frame.columns.difference(prices.close.columns)
     if len(unknown):
         raise ValueError(f"no prices for {list(unknown)}")
-    if not weights.index.equals(prices.close.index):
-        raise ValueError("weights must have one row per price date")
+    if not frame.index.equals(prices.close.index):
+        raise ValueError(f"{what} must have one row per price date")
+
+
+def check_frames(weights: pd.DataFrame, orders: Orders | None, prices: Prices) -> None:
+    """Raise the ValueError `run` raises for weights or order prices that do not have one
+    row per price date and a column only for tickers with prices."""
+    _check_frame(weights, prices, "weights")
+    for frame in (orders.limit, orders.stop) if orders is not None else ():
+        if frame is not None:
+            _check_frame(frame, prices, "orders")
 
 
 def run(
@@ -203,7 +212,7 @@ def run(
     With `orders`, a target trades at the price where its order fills inside the next bar,
     or not at all (D057).
     """
-    _check_weights(weights, prices)
+    check_frames(weights, orders, prices)
     valid = weights.notna().all(axis=1).to_numpy()
     tickers = prices.close.columns
     w_all = weights.reindex(columns=tickers).fillna(0.0).to_numpy(dtype=np.float64, copy=True)
@@ -306,11 +315,6 @@ def _order_prices(
     out = np.full((n, len(active)), np.nan)
     if frame is None:
         return out
-    unknown = frame.columns.difference(prices.close.columns)
-    if len(unknown):
-        raise ValueError(f"no prices for {list(unknown)}")
-    if not frame.index.equals(prices.close.index):
-        raise ValueError("orders must have one row per price date")
     p = frame.reindex(columns=prices.close.columns).to_numpy(dtype=np.float64)[:, active]
     out[1:] = np.where(valid[:-1, None], p[:-1], np.nan)
     return out

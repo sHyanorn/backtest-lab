@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from backtest_lab.data.macro import cash_rate, published
-from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, run
+from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, check_frames, run
 
 # The most closes at which a grid's first setting is recomputed on the data known then (D064)
 LOOKAHEAD_CLOSES = 20
@@ -117,13 +117,13 @@ def run_strategy(strategy: Strategy, data: MarketData, costs: Costs) -> Result:
 
 
 def _outputs(strategy: Strategy, data: MarketData) -> dict[str, pd.DataFrame | None]:
-    """The strategy's weights and its order prices, None where it states none."""
-    orders = strategy_orders(strategy, data) or Orders()
-    return {
-        "weights": strategy.weights(data),
-        "limit prices": orders.limit,
-        "stop prices": orders.stop,
-    }
+    """The strategy's weights and its order prices, None where it states none, checked
+    as a backtest checks them."""
+    weights = strategy.weights(data)
+    orders = strategy_orders(strategy, data)
+    check_frames(weights, orders, data.prices)
+    orders = orders or Orders()
+    return {"weights": weights, "limit prices": orders.limit, "stop prices": orders.stop}
 
 
 def _row(frame: pd.DataFrame | None, i: int) -> pd.Series:
