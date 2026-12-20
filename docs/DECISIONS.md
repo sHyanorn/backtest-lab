@@ -437,7 +437,7 @@
 
 ## D062 The daily rates from the Federal Reserve Board's H.15 download
 - Date: 2026-12-19
-- In the data runs after D060, 50547537499 and 50547983256, FRED refused DGS10, DFF, CPIAUCSL and UNRATE from GitHub's runners, and its API needs a key, which is an account of the owner's. The Treasury's files of D059 and D060 start in 1990
+- In the data runs after D059 and D060 from GitHub's runners, 50547537499 and 50547983256, FRED refused DGS10, DFF, CPIAUCSL and UNRATE, then CPIAUCSL and UNRATE, and its API needs a key, which is an account of the owner's. The Treasury's files of D059 and D060 start in 1990
 - DGS3MO, DGS10 and DFF now come from the Board's H.15 download, the release FRED republishes under those ids: its package of Treasury constant maturities (RIFLGFCM03_N.B, RIFLGFCY10_N.B) and its daily federal funds rate (RIFSPFF_N.D), which has a value for every calendar day as DFF does. Against ALFRED's vintage of 2026-12-18 they agree to the digit on all 11,323, 16,225 and 26,468 days, from 1981-09-01, 1962-01-02 and 1954-07-01, so a cash rate at DGS3MO is again available from 1981-09-02
 - This replaces D059 and D060. Their rules stay: each value is used from the next Fed business day (D010), a daily series is stale after 7 days (D011), the cash rate follows D052, and a 403 fails at once
 
