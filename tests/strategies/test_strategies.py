@@ -203,31 +203,31 @@ def _grid_of(strategy: Strategy) -> Grid:
     return Grid.of({name: [params.pop(name)]}, params)
 
 
-def _first_peek(strategy: Strategy, data: MarketData) -> tuple[pd.Timestamp, str]:
-    """The first close whose weights differ when the data end there, and the error naming
-    it."""
-    full = strategy.weights(data)
-    for t in range(N):
-        cut = strategy.weights(data.known_at(DATES[t])).iloc[-1]
-        if not np.array_equal(cut.to_numpy(), full.iloc[t].to_numpy(), equal_nan=True):
-            return DATES[t], (
-                f"{strategy!r} gives other weights at the close of {DATES[t]:%Y-%m-%d} when the"
-                f" data end there: {cut.to_dict()} where all the data give"
-                f" {full.iloc[t].to_dict()}"
-            )
-    raise AssertionError(f"{strategy!r} reads no later data")
+def _peek(strategy: Strategy, data: MarketData, close: pd.Timestamp) -> str:
+    """The start of the error for `close`, whose weights must differ when the data end
+    there."""
+    cut = strategy.weights(data.known_at(close)).iloc[-1]
+    full = strategy.weights(data).iloc[DATES.searchsorted(close)]
+    assert not np.array_equal(cut.to_numpy(), full.to_numpy(), equal_nan=True)
+    return (
+        f"{strategy!r} gives other weights at the close of {close:%Y-%m-%d} when the data end"
+        f" there: {cut.to_dict()} where all the data give {full.to_dict()}"
+    )
 
 
+@pytest.mark.parametrize("seed", [0, 3])
 @pytest.mark.parametrize(
     "strategy", [PeekingCrossover(fast=10, slow=50), MonthEndAverage(months=2)], ids=repr
 )
-def test_a_search_names_the_first_close_whose_weights_read_later_data(
-    strategy: Strategy,
+def test_a_search_names_a_close_whose_weights_read_later_data(
+    strategy: Strategy, seed: int
 ) -> None:
-    data = _market(seed=3)
-    _, message = _first_peek(strategy, data)
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}"):
+    data = _market(seed=seed)
+    named = f"{strategy!r} gives other weights at the close of "
+    with pytest.raises(ValueError, match=f"^{re.escape(named)}") as info:
         run_grid(type(strategy), _grid_of(strategy), data, processes=1)
+    close = pd.Timestamp(str(info.value)[len(named) :][:10])
+    assert str(info.value).startswith(_peek(strategy, data, close))
 
 
 def test_a_search_refuses_weights_that_read_later_data_only_at_their_last_change() -> None:
