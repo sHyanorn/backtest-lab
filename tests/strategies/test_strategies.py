@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -17,6 +17,7 @@ from backtest_lab.strategies import (
     Strategy,
     TimeSeriesMomentum,
 )
+from backtest_lab.strategies.base import LOOKAHEAD_CLOSES
 from backtest_lab.validation.search import Grid, run_grid
 
 N = 400
@@ -255,6 +256,105 @@ def test_a_search_refuses_a_grid_whose_last_setting_reads_later_data(
     last = strategy(**grid.params()[-1])  # type: ignore[arg-type]
     with pytest.raises(ValueError, match=f"^{re.escape(repr(last))} gives other weights"):
         run_grid(strategy, grid, _market(seed=3), processes=1)
+
+
+def _ranged(seed: int) -> MarketData:
+    """`_market` with highs and lows around the opens and closes."""
+    data = _market(seed=seed)
+    o, c = data.prices.open, data.prices.close
+    high, low = o.where(o > c, c) * 1.01, o.where(o < c, c) * 0.99
+    return replace(data, prices=replace(data.prices, high=high, low=low))
+
+
+@dataclass(frozen=True)
+class RateByObservation(AboveAverage):
+    """Long while the 10-year yield is below its level `days` closes earlier, read on the
+    date it was observed, a day before it was published."""
+
+    @property
+    def warmup(self) -> int:
+        return self.days
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        rate = data.macro["DGS10"].set_index("date")["value"].reindex(close.index)
+        before = rate.shift(self.days)
+        return (rate < before).astype(float).where(before.notna()).to_frame(self.ticker)
+
+
+@dataclass(frozen=True)
+class HighAhead:
+    """Long on each close before a day whose high is 1.5% above that close."""
+
+    ticker: str = "SPY"
+
+    @property
+    def warmup(self) -> int:
+        return 0
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        assert data.prices.high is not None
+        close, high = data.prices.close[self.ticker], data.prices.high[self.ticker]
+        return (high.shift(-1) > close * 1.015).astype(float).to_frame(self.ticker)
+
+
+@dataclass(frozen=True)
+class UpperHalf(HighAhead):
+    """Long while the close is in the upper half of the day's range."""
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        assert data.prices.high is not None and data.prices.low is not None
+        close = data.prices.close[self.ticker]
+        high, low = data.prices.high[self.ticker], data.prices.low[self.ticker]
+        return (high - close < close - low).astype(float).to_frame(self.ticker)
+
+
+@dataclass(frozen=True)
+class Nudged(AboveAverage):
+    """AboveAverage, 1e-6 lower on each close before a rise."""
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        rise = (close.shift(-1) > close).astype(float)
+        return super().weights(data).mul(1 - 1e-6 * rise, axis=0)
+
+
+@dataclass(frozen=True)
+class LateRises(AboveAverage):
+    """AboveAverage up to row `start`, then long on each close before a rise."""
+
+    start: int = 300
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        weights = super().weights(data)[self.ticker]
+        close = data.prices.close[self.ticker]
+        rise = (close.shift(-1) > close).astype(float)
+        return weights.where(np.arange(len(close)) < self.start, rise).to_frame(self.ticker)
+
+
+@pytest.mark.parametrize(
+    "strategy",
+    [RateByObservation(days=20), HighAhead(), Nudged(days=20)],
+    ids=["macro_by_observation_date", "next_high", "by_1e-6"],
+)
+def test_a_search_refuses_weights_that_read_later_data_of_any_kind(strategy: Strategy) -> None:
+    data = _ranged(seed=3)
+    with pytest.raises(ValueError, match=f"^{re.escape(repr(strategy))} gives other weights"):
+        run_grid(type(strategy), _grid_of(strategy), data, processes=1)
+
+
+def test_a_search_refuses_weights_that_read_later_data_only_after_many_changes() -> None:
+    strategy, data = LateRises(days=5), _market(seed=3)
+    weights = strategy.weights(data)["SPY"].iloc[: strategy.start]
+    assert weights.ne(weights.shift()).sum() > LOOKAHEAD_CLOSES
+    named = f"{strategy!r} gives other weights at the close of "
+    with pytest.raises(ValueError, match=f"^{re.escape(named)}") as info:
+        run_grid(LateRises, _grid_of(strategy), data, processes=1)
+    assert pd.Timestamp(str(info.value)[len(named) :][:10]) >= DATES[strategy.start]
+
+
+def test_a_search_runs_a_strategy_that_reads_the_day_s_high_and_low() -> None:
+    run_grid(UpperHalf, _grid_of(UpperHalf()), _ranged(seed=3), processes=1)
 
 
 @pytest.mark.parametrize("strategy", [*CASES, AboveAverage()], ids=repr)
