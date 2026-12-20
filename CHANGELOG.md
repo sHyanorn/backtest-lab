@@ -18,6 +18,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 - `run_grid` stops before any trial runs, naming the first close at which the first setting's weights or order prices differ once the data end there, where a strategy outside the registry that read later prices got a report as if it did not (D064)
 - A CSV import gives a gap warning for each trading day of the prices already stored on which a file has no bar, and with none stored for each weekday in a run of three or more without one, where a single file missing up to 21 trading days gave none (D050)
+- `data.update.run` sends its BLS queries again when it runs a second time in one process, as in a notebook, where it reused the answers and failures of the first run (D063)
 - A BLS query of 10 past years that answers a series with no rows fails, naming the series and the years, where the update dropped those years from the series and reported success (D063)
 - `validation.demo` and `validation.posthoc` need `--out`, where they wrote to `results/demo` and `results/posthoc` by default and so over the registered and quoted results (D032)
 - `data.update --csv` prints every warning with the errors, naming the check, the ticker and the date, where it printed only the count of warnings, so an unadjusted split's jump went unseen (D050)

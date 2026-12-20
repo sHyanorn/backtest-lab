@@ -31,8 +31,7 @@ def fred(text: str, series_id: str) -> pd.DataFrame:
 
 @pytest.fixture(autouse=True)
 def _no_cached_bls_queries() -> None:
-    macro._bls.cache_clear()
-    macro._BLS_FAILURES.clear()
+    macro.forget_bls_queries()
 
 
 DAILY_CSV = """observation_date,DGS10
@@ -293,6 +292,35 @@ def test_a_failed_bls_query_is_sent_twice_in_a_run(
     reason = "HTTPError: HTTP Error 500: Internal Server Error"
     assert report["fetch_failures"] == {"CPIAUCSL": reason, "UNRATE": reason}
     assert [q["startyear"] for q in fake.queries] == ["1947", "1957", "1957"]
+
+
+def test_a_second_run_in_one_process_sends_its_bls_queries_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As in a notebook that runs the update again once BLS answers.
+    fake = FakeSources()
+    failing = {"1957"}
+
+    def answer(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        if isinstance(request.data, bytes) and json.loads(request.data)["startyear"] in failing:
+            fake.queries.append(json.loads(request.data))
+            raise _http_error(500, "Internal Server Error")
+        return fake(request, timeout)
+
+    def update_series(series_id: str, root: Path) -> None:
+        write_parquet_atomic(
+            macro.download(series_id, sleep=lambda s: None), macro_file(root, series_id)
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    series = ("CPIAUCSL", "UNRATE")
+    first = update.run(tmp_path, tickers=(), series=series, update_macro=update_series)
+    assert set(first["fetch_failures"]) == set(series)
+    fake.queries.clear()
+    failing.clear()
+    second = update.run(tmp_path, tickers=(), series=series, update_macro=update_series)
+    assert second["fetch_failures"] == {}
+    assert [q["startyear"] for q in fake.queries] == [str(y) for y, _ in macro._bls_years()]
 
 
 def test_a_bls_month_never_published_has_no_row() -> None:

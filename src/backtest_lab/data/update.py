@@ -61,6 +61,7 @@ def run(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     raw = raw_dir(data_dir)
+    macro.forget_bls_queries()  # a second run in one process, as in a notebook, asks again
     failures: dict[str, str] = {}
     for i, ticker in enumerate(tickers):
         if i:

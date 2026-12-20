@@ -232,6 +232,12 @@ def _bls_retried(start: int, end: int, sleep: Callable[[float], None]) -> dict[s
     raise FetchError("BLS", _BLS_FAILURES[start, end])
 
 
+def forget_bls_queries() -> None:
+    """Forget the BLS answers and failures kept so far, so the next run sends its queries."""
+    _bls.cache_clear()
+    _BLS_FAILURES.clear()
+
+
 def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
     """Fetch and parse a series; an error page fails parsing and is retried (D012)."""
     if series_id in H15:
