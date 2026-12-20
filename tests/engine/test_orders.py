@@ -45,9 +45,27 @@ def _run(
     return run(_column(weights), prices, costs, orders=orders).returns
 
 
-def test_a_limit_buy_fills_at_the_limit_when_the_low_touches_it() -> None:
-    returns = _run(_bars(FLAT, (99, 101, 98, 100)), [1, 1], limit=[98, NAN])
-    assert returns.iloc[0] == pytest.approx(100 / 98 - 1, rel=1e-12)
+@pytest.mark.parametrize(
+    ("side", "kind", "bar", "price"),
+    [
+        ("buy", "limit", (99, 101, 98, 100), 98),  # the low touches the limit
+        ("buy", "stop", (102, 105, 101, 104), 105),  # the high touches the stop
+        ("sell", "limit", (100, 105, 99, 104), 105),  # the high touches the limit
+        ("sell", "stop", (97, 98, 95, 96), 95),  # the low touches the stop
+    ],
+)
+def test_an_order_fills_at_its_price_when_the_bar_only_touches_it(
+    side: str, kind: str, bar: tuple[float, float, float, float], price: float
+) -> None:
+    # A buy goes from cash to the bar's close; a sell, from a long held since a close of 100.
+    buy = side == "buy"
+    prices = _bars(FLAT, bar) if buy else _bars(FLAT, (100, 101, 99, 100), bar)
+    weights: list[float] = [1, 1] if buy else [1, 0, 0]
+    column = [price, NAN] if buy else [NAN, price, NAN]
+    limit, stop = (column, None) if kind == "limit" else (None, column)
+    returns = _run(prices, weights, limit=limit, stop=stop)
+    expected = bar[3] / price - 1 if buy else price / 100 - 1
+    assert returns.iloc[-1] == pytest.approx(expected, rel=1e-12)
 
 
 def test_a_limit_buy_fills_at_the_open_when_the_bar_opens_below_it() -> None:
