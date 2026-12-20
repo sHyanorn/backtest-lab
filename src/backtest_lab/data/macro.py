@@ -229,15 +229,16 @@ def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.
     this_year = years[-1][1]
     for start, end in years:
         try:
-            reply = with_retries(partial(_bls, start, end), series_id, sleep=sleep)
+            # Each query counts against the daily limit, so a failed one is sent once more.
+            reply = with_retries(partial(_bls, start, end), series_id, attempts=2, sleep=sleep)
         except FetchError as exc:
             raise FetchError(series_id, exc.reason) from exc
         # Until its January figures come out, a query of the current year alone may
-        # leave the series out or answer it with no rows; an earlier one without it fails.
-        if BLS[series_id] in reply:
-            rows += reply[BLS[series_id]]
-        elif start < this_year:
-            raise ValueError(f"api.bls.gov left {BLS[series_id]} out of {start} to {end}")
+        # leave the series out or answer it with no rows; an earlier one without rows fails.
+        series_rows = reply.get(BLS[series_id], [])
+        if not series_rows and start < this_year:
+            raise ValueError(f"api.bls.gov sent no rows of {BLS[series_id]} for {start} to {end}")
+        rows += series_rows
     return parse_bls(rows, series_id)
 
 

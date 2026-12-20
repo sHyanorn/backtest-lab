@@ -121,8 +121,9 @@ def _http_error(code: int, reason: str) -> urllib.error.HTTPError:
 class FakeSources:
     """Stands in for urlopen: raises `errors` in turn, then serves the H.15 files in
     tests/data/macro, from 2024-12-16 to 2025-01-10, and BLS answers to queries of both
-    series, which have rows from October 1969 to March 1970 or none; `answers` names the
-    file that answers the query starting in a given year."""
+    series, which have rows from October 1969 to March 1970 and in other queries one month
+    never published; `answers` names the file that answers the query starting in a given
+    year."""
 
     def __init__(self, *errors: Exception, answers: dict[str, str] | None = None) -> None:
         self.errors = list(errors)
@@ -146,7 +147,8 @@ class FakeSources:
             return io.BytesIO((FIXTURES / self.answers[query["startyear"]]).read_bytes())
         if query["startyear"] <= "1969" <= query["endyear"]:
             return io.BytesIO((FIXTURES / "bls-1967-1976.json").read_bytes())
-        series = [{"seriesID": sid, "data": []} for sid in query["seriesid"]]
+        never = [{"year": query["startyear"], "period": "M01", "value": "-"}]
+        series = [{"seriesID": sid, "data": never} for sid in query["seriesid"]]
         reply = {"status": "REQUEST_SUCCEEDED", "message": [], "Results": {"series": series}}
         return io.BytesIO(json.dumps(reply).encode())
 
@@ -229,8 +231,40 @@ def test_a_past_bls_query_without_its_series_fails(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(
         urllib.request, "urlopen", FakeSources(answers={"2017": "bls-2027-omitted.json"})
     )
-    with pytest.raises(ValueError, match=r"api\.bls\.gov left LNS14000000 out of 2017 to 2026"):
+    with pytest.raises(
+        ValueError, match=r"api\.bls\.gov sent no rows of LNS14000000 for 2017 to 2026"
+    ):
         macro.download("UNRATE")
+
+
+def test_a_past_bls_query_without_rows_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Taken as no rows, it would cut 120 months out of the series (D063).
+    fake = FakeSources(answers={"1957": "bls-2027-empty.json"})
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    with pytest.raises(
+        ValueError, match=r"api\.bls\.gov sent no rows of CUSR0000SA0 for 1957 to 1966"
+    ):
+        macro.download("CPIAUCSL")
+
+
+def test_a_failed_bls_query_is_sent_twice_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each query counts against the daily limit, so a failure is retried once.
+    reply = {"status": "REQUEST_NOT_PROCESSED", "message": ["Invalid request"], "Results": {}}
+    requests: list[urllib.request.Request] = []
+
+    def answer(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        requests.append(request)
+        return io.BytesIO(json.dumps(reply).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    delays: list[float] = []
+    with pytest.raises(FetchError) as info:
+        macro.download("CPIAUCSL", sleep=delays.append)
+    assert info.value.reason == (
+        "ValueError: api.bls.gov answered REQUEST_NOT_PROCESSED: Invalid request"
+    )
+    assert len(requests) == 2
+    assert delays == [2.0]
 
 
 def test_a_bls_month_never_published_has_no_row() -> None:
