@@ -27,6 +27,7 @@ import pandas as pd
 from backtest_lab.data import macro, prices
 from backtest_lab.data.fetch import FetchError
 from backtest_lab.data.quality import (
+    Issue,
     Severity,
     build_report,
     check_macro,
@@ -119,6 +120,14 @@ def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
         replace(i, severity=Severity.WARNING) if i.check == "stale" else i
         for i in check_prices(frames, calendar)
     ]
+    # data.update fetches the universe's tickers, so it would replace these prices unseen.
+    issues += [
+        Issue(
+            "universe", Severity.WARNING, t, None, "data.update replaces these prices with Yahoo's"
+        )
+        for t in frames
+        if t in TICKERS
+    ]
     report = build_report(issues, {})
     if report["ok"]:
         prices.save(frames, raw_dir(data_dir))
@@ -159,9 +168,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for issue in report["issues"]:
         if issue["severity"] == "error" or args.csv:
             severity = issue["severity"].upper()
-            print(
-                f"{severity} {issue['check']} {issue['symbol']} {issue['date']}: {issue['detail']}"
-            )
+            date = f" {issue['date']}" if issue["date"] else ""
+            print(f"{severity} {issue['check']} {issue['symbol']}{date}: {issue['detail']}")
     for source, reason in report["fetch_failures"].items():
         print(f"FETCH FAILED {source}: {reason}")
     return 0 if report["ok"] else 1

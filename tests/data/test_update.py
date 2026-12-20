@@ -223,6 +223,16 @@ def test_a_csv_import_prints_its_warnings(
     ]
 
 
+@pytest.mark.parametrize("ticker", ["SPY", "XYZ"])
+def test_a_csv_named_for_a_fetched_ticker_is_stored_with_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ticker: str
+) -> None:
+    assert _import(tmp_path, f"{ticker}.csv", GOOD) == 0
+    warned = ["WARNING universe SPY: data.update replaces these prices with Yahoo's"]
+    assert capsys.readouterr().out.splitlines()[1:] == (warned if ticker == "SPY" else [])
+    assert load_prices(connect(raw_dir(tmp_path / "data")), [ticker]).close.size == 2
+
+
 def test_an_import_whose_write_fails_stores_none(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
