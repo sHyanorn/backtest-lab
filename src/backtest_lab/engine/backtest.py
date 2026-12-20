@@ -568,9 +568,11 @@ def _run_orders(
             goal, base = target[j], d[j]
             if levels is not None:
                 if base != 0:
-                    # A level the open is through sells the position there.
+                    # A level the open is through sells the position there, unless the
+                    # target's own trade sells it at the open, as on a market day.
                     lower, upper = bounds(t, j, base, entry[j])
-                    if op[j] <= lower or op[j] >= upper:
+                    sold_at_open = goal * base <= 0 and (sells[j] if base > 0 else buys[j]) == op[j]
+                    if (op[j] <= lower or op[j] >= upper) and not sold_at_open:
                         traded += abs(a[j])
                         out[j] = 1.0 if base > 0 else -1.0
                         a[j], base, entry[j] = 0.0, 0.0, math.nan

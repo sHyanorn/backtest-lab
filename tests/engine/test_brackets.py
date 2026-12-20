@@ -399,11 +399,7 @@ def _bracket_case(seed: int) -> tuple[pd.DataFrame, Prices, Costs, float, Orders
     return weights, prices, costs, lev, replace(orders, stop_loss=sl, take_profit=tp)
 
 
-def test_market_days_give_the_bits_of_stepping_through_every_day(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    cases = [_bracket_case(seed) for seed in range(400)]
-    fast = [_bits(*case) for case in cases]
+def _step_every_day(monkeypatch: pytest.MonkeyPatch) -> None:
     market_days = backtest._market_days
 
     def every_day_stepped(*args: Any) -> tuple[np.ndarray, ...]:
@@ -412,8 +408,51 @@ def test_market_days_give_the_bits_of_stepping_through_every_day(
         return (*values, other)
 
     monkeypatch.setattr(backtest, "_market_days", every_day_stepped)
+
+
+def test_market_days_give_the_bits_of_stepping_through_every_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cases = [_bracket_case(seed) for seed in range(400)]
+    fast = [_bits(*case) for case in cases]
+    _step_every_day(monkeypatch)
     for i, (case, bits) in enumerate(zip(cases, fast, strict=True)):
         assert _bits(*case) == bits, f"case {i}"
     # Levels change most cases, so the cases test the days they act on.
     plain = [_bits(*_random_case(seed)) for seed in range(400)]
     assert sum(f != p for f, p in zip(fast, plain, strict=True)) > 200
+
+
+def _flip_through_a_level(seed: int) -> tuple[pd.DataFrame, Prices, Costs, float, Orders]:
+    """A trades every day; B, after it, enters long at 100 and on the next day flips short
+    at an open under its stop-loss of 95."""
+    rng = np.random.default_rng(seed)
+    a = rng.uniform(0.05, 0.5, 2)
+    b = [rng.uniform(0.3, 1 - a[0]), -rng.uniform(0.3, 1 - a[1])]
+    close = 100 * (1 + rng.normal(0, 0.01, 2))
+    gap = rng.uniform(88, 94.9)
+    bars = {
+        "A": [FLAT, (100, 101, 99, close[0]), (close[0], close[0] + 1, close[0] - 1, close[1])],
+        "B": [FLAT, (100, 100.5, 99.5, 100), (gap, gap * 1.01, gap * 0.99, gap)],
+    }
+    o, h, lo, c = (
+        pd.DataFrame({k: [bar[i] for bar in v] for k, v in bars.items()}, index=DATES[:3])
+        for i in range(4)
+    )
+    weights = pd.DataFrame({"A": [a[0], a[1], a[1]], "B": [b[0], b[1], b[1]]}, index=DATES[:3])
+    distance = pd.DataFrame(0.05, index=DATES[:3], columns=["A", "B"])
+    costs = Costs() if seed % 2 else ZERO
+    orders = Orders(stop_loss=distance, take_profit=distance * 10)
+    return weights, Prices(open=o, close=c, high=h, low=lo), costs, 1.0, orders
+
+
+def test_a_flip_at_an_open_through_the_old_level_gives_the_bits_of_stepping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The target's trade at the open sells the old side as a market day does (D061).
+    cases = [_flip_through_a_level(seed) for seed in range(40)]
+    fast = [_bits(*case) for case in cases]
+    assert all(not isinstance(bits, str) for bits in fast)
+    _step_every_day(monkeypatch)
+    for i, (case, bits) in enumerate(zip(cases, fast, strict=True)):
+        assert _bits(*case) == bits, f"case {i}"
