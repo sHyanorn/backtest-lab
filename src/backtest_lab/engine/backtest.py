@@ -603,7 +603,7 @@ def _run_orders(
                 if position != 0 and (lower == lower or upper == upper):
                     high, low = levels[2][t, j], levels[3][t, j]
                     if not (math.isfinite(high) and math.isfinite(low)):
-                        raise missing(j, t, "order", "high and low")
+                        raise missing(j, t, "stop-loss or take-profit", "high and low")
                     if position > 0:
                         sold[j] = lower if low <= lower else upper if high >= upper else math.nan
                     else:

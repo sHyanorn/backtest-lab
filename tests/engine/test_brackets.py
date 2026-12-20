@@ -210,16 +210,19 @@ def test_distances_must_be_above_zero(field: str, value: float) -> None:
         run(_column([1, 1]), prices, ZERO, orders=orders)
 
 
-def test_levels_need_high_and_low_prices() -> None:
-    prices = _bars(FLAT, ENTRY, (100, 101, 94, 96))
+@pytest.mark.parametrize("missing", ["high", "low"])
+def test_levels_need_high_and_low_prices(missing: str) -> None:
+    prices = _bars(FLAT, ENTRY, ENTRY)
     without = Prices(open=prices.open, close=prices.close)
     with pytest.raises(ValueError, match="high and low"):
         _run(without, [1, 1, 1])
-    assert prices.high is not None
-    high = prices.high.copy()
-    high.iloc[2] = NAN
-    with pytest.raises(ValueError, match="order in A on 2024-01-04 without high and low"):
-        _run(replace(prices, high=high), [1, 1, 1])
+    # A day a position is held without its high or low is refused, though it reaches no level.
+    frame = getattr(prices, missing).copy()
+    frame.iloc[2] = NAN
+    orders = Orders(stop_loss=_column([0.05] * 3))
+    lacking = "stop-loss or take-profit in A on 2024-01-04 without high and low prices"
+    with pytest.raises(ValueError, match=lacking):
+        run(_column([1, 1, 1]), replace(prices, **{missing: frame}), ZERO, orders=orders)
 
 
 def _distances(prices: Prices, seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
