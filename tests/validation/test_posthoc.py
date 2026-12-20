@@ -6,7 +6,7 @@ import pytest
 
 from backtest_lab.validation.demo import COSTS, SEARCHES, Search
 from backtest_lab.validation.pbo import cscv
-from backtest_lab.validation.posthoc import analyse, drawdown_episodes, trial_counts
+from backtest_lab.validation.posthoc import analyse, drawdown_episodes, main, trial_counts
 from backtest_lab.validation.report import (
     Settings,
     build_report,
@@ -113,3 +113,16 @@ def test_registered_verdicts_hold_under_the_two_estimate_rule(name: str) -> None
     assert probability_verdict(used["dsr"]) == dsr.verdict
     btl = registered.checks.min_backtest_length
     assert min_backtest_verdict(used["min_backtest_years"], rerun["years"]) == btl.verdict
+
+
+def test_a_rerun_needs_its_own_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The post hoc results the documents quote are never written over (D032).
+    monkeypatch.chdir(tmp_path)
+    quoted = tmp_path / "results" / "posthoc" / "long_only.json"
+    quoted.parent.mkdir(parents=True)
+    quoted.write_text("{}\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as info:
+        main([])
+    assert info.value.code == 2
+    assert [p.name for p in quoted.parent.iterdir()] == ["long_only.json"]
+    assert quoted.read_text(encoding="utf-8") == "{}\n"

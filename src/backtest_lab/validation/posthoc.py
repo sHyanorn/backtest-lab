@@ -4,8 +4,7 @@ These questions were chosen after seeing the registered results, to explain them
 numbers are exploratory: choosing a subset of the grid after seeing which half wins is
 itself a selection, so they carry no confirmatory weight.
 
-Usage: python -m backtest_lab.validation.posthoc [--data-dir data] [--out results/posthoc]
-       [--processes N]
+Usage: python -m backtest_lab.validation.posthoc [--data-dir data] --out DIR [--processes N]
 """
 
 import argparse
@@ -175,7 +174,8 @@ def _write(path: Path, note: str, searches: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
-    parser.add_argument("--out", type=Path, default=Path("results/posthoc"))
+    # The post hoc results in results/posthoc are not regenerated (D032).
+    parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--processes", type=int, default=None)
     args = parser.parse_args(argv)
 
