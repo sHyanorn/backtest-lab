@@ -1,12 +1,13 @@
 import itertools
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import pytest
 
-from backtest_lab.engine.backtest import Costs, Prices, run
+from backtest_lab.engine.backtest import Costs, Orders, Prices, run
 from backtest_lab.engine.metrics import ANNUALIZATION, sharpe
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.search import Grid, run_grid
@@ -146,6 +147,36 @@ def test_stitched_series_fills_at_the_trials_order_prices(cls: type[DipBuyer]) -
     limits = replace(strategy.orders(data), stop_loss=None, take_profit=None)
     plain = run(targets, data.prices, trials.costs, orders=limits).returns
     assert np.array_equal(oos.to_numpy(), plain.loc[oos.index].to_numpy()) == (cls is DipBuyer)
+
+
+def test_each_fold_trades_the_distances_of_its_own_trial(monkeypatch: pytest.MonkeyPatch) -> None:
+    data = synthetic_market(n=600, seed=5)
+    grid = Grid.of({"days": [20], "dip": [0.005], "loss": [0.01, 0.03]})
+    trials = run_grid(StopLossBuyer, grid, data, processes=1)
+    picks = itertools.cycle([0, 1])
+    monkeypatch.setattr("backtest_lab.validation.walk_forward.best_trial", lambda x: next(picks))
+    stitched: dict[str, Orders | None] = {}
+
+    def spy(targets: pd.DataFrame, prices: Prices, costs: Costs, orders: Orders | None) -> Any:
+        stitched["orders"] = orders
+        return run(targets, prices, costs, orders=orders)
+
+    monkeypatch.setattr("backtest_lab.validation.walk_forward.run", spy)
+    result = walk_forward(trials, data, is_len=200, oos_len=100, anchored=False)
+    assert [w.trial for w in result.windows] == [0, 1, 0]
+    orders = stitched["orders"]
+    assert orders is not None and orders.stop_loss is not None and orders.take_profit is not None
+    dates = data.prices.close.index
+    used = np.zeros(len(dates), dtype=bool)
+    for window in result.windows:
+        # The OOS days' distances, set at the closes before them, are the window's trial's.
+        rows = dates.get_indexer(trials.returns.loc[window.oos_start : window.oos_end].index) - 1
+        used[rows] = True
+        own = StopLossBuyer(loss=float(trials.params[window.trial]["loss"])).orders(data)
+        assert own.stop_loss is not None and own.take_profit is not None
+        assert orders.stop_loss.iloc[rows].equals(own.stop_loss.iloc[rows])
+        assert orders.take_profit.iloc[rows].equals(own.take_profit.iloc[rows])
+    assert orders.stop_loss[~used].isna().all().all()
 
 
 def test_anchored_windows_start_at_the_first_row() -> None:

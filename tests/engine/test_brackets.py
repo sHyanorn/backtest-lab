@@ -82,6 +82,17 @@ def test_a_bar_that_opens_through_a_level_exits_at_the_open(
     assert returns.iloc[1] == pytest.approx(price / 100 - 1, rel=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("weight", "level"),
+    [(1, 1 - 0.05), (1, 1 + 0.10), (-1, 1 + 0.05), (-1, 1 - 0.10)],
+)
+def test_a_bar_that_touches_a_level_exactly_exits_there(weight: float, level: float) -> None:
+    price = 100 * level  # the level of the entry at 100, as the engine computes it
+    result = _run(_bars(FLAT, ENTRY, (100, max(101, price), min(99, price), 100)), [weight] * 3)
+    assert result.weights["A"].iloc[1] == 0.0
+    assert result.returns.iloc[1] == pytest.approx(weight * (price / 100 - 1), rel=1e-12)
+
+
 def test_a_bar_that_reaches_both_levels_exits_at_the_stop_loss() -> None:
     returns = _run(_bars(FLAT, ENTRY, (100, 111, 94, 100)), [1, 1, 1]).returns
     assert returns.iloc[1] == pytest.approx(95 / 100 - 1, rel=1e-12)
