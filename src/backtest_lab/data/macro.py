@@ -225,12 +225,19 @@ def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.
             lambda: parse_h15(_get(url, series_id), series_id), series_id, sleep=sleep
         )
     rows: list[dict[str, Any]] = []
-    for start, end in _bls_years():
-        query = partial(_bls, start, end)
+    years = _bls_years()
+    this_year = years[-1][1]
+    for start, end in years:
         try:
-            rows += with_retries(query, series_id, sleep=sleep)[BLS[series_id]]
+            reply = with_retries(partial(_bls, start, end), series_id, sleep=sleep)
         except FetchError as exc:
             raise FetchError(series_id, exc.reason) from exc
+        # Until its January figures come out, a query of the current year alone may
+        # leave the series out or answer it with no rows; an earlier one without it fails.
+        if BLS[series_id] in reply:
+            rows += reply[BLS[series_id]]
+        elif start < this_year:
+            raise ValueError(f"api.bls.gov left {BLS[series_id]} out of {start} to {end}")
     return parse_bls(rows, series_id)
 
 

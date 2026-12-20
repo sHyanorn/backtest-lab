@@ -1,0 +1,11 @@
+{
+ "status": "REQUEST_SUCCEEDED",
+ "responseTime": 20,
+ "message": [
+  "No Data Available for Series CUSR0000SA0 Year: 2027",
+  "No Data Available for Series LNS14000000 Year: 2027"
+ ],
+ "Results": {
+  "series": []
+ }
+}

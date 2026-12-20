@@ -121,10 +121,12 @@ def _http_error(code: int, reason: str) -> urllib.error.HTTPError:
 class FakeSources:
     """Stands in for urlopen: raises `errors` in turn, then serves the H.15 files in
     tests/data/macro, from 2024-12-16 to 2025-01-10, and BLS answers to queries of both
-    series, which have rows from October 1969 to March 1970 or none."""
+    series, which have rows from October 1969 to March 1970 or none; `answers` names the
+    file that answers the query starting in a given year."""
 
-    def __init__(self, *errors: Exception) -> None:
+    def __init__(self, *errors: Exception, answers: dict[str, str] | None = None) -> None:
         self.errors = list(errors)
+        self.answers = answers or {}
         self.requests: list[urllib.request.Request] = []
         self.queries: list[dict[str, Any]] = []
 
@@ -140,6 +142,8 @@ class FakeSources:
         assert isinstance(request.data, bytes)
         query = json.loads(request.data)
         self.queries.append(query)
+        if query["startyear"] in self.answers:
+            return io.BytesIO((FIXTURES / self.answers[query["startyear"]]).read_bytes())
         if query["startyear"] <= "1969" <= query["endyear"]:
             return io.BytesIO((FIXTURES / "bls-1967-1976.json").read_bytes())
         series = [{"seriesID": sid, "data": []} for sid in query["seriesid"]]
@@ -203,6 +207,30 @@ def test_the_bls_series_equal_fred_and_share_their_queries(
         (str(y), str(min(y + 9, last))) for y in range(1947, last + 1, 10)
     ]
     assert all(q["seriesid"] == ["CUSR0000SA0", "LNS14000000"] for q in fake.queries)
+
+
+@pytest.mark.parametrize("answer", ["bls-2027-empty.json", "bls-2027-omitted.json"])
+def test_a_bls_year_not_yet_published_has_no_rows(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    # Until the January figures come out in February, the query for the current year has
+    # no data, and BLS may answer with the series empty or leave the series out.
+    monkeypatch.setattr(macro, "exchange_today", lambda: date(2027, 1, 15))
+    fake = FakeSources(answers={"2027": answer})
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    for series_id in ("CPIAUCSL", "UNRATE"):
+        rows = (FIXTURES / f"fred-{series_id}.csv").read_text(encoding="utf-8")
+        pd.testing.assert_frame_equal(macro.download(series_id), fred(rows, series_id))
+    assert [q["startyear"] for q in fake.queries][-1] == "2027"
+
+
+def test_a_past_bls_query_without_its_series_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(macro, "exchange_today", lambda: date(2027, 1, 15))
+    monkeypatch.setattr(
+        urllib.request, "urlopen", FakeSources(answers={"2017": "bls-2027-omitted.json"})
+    )
+    with pytest.raises(ValueError, match=r"api\.bls\.gov left LNS14000000 out of 2017 to 2026"):
+        macro.download("UNRATE")
 
 
 def test_a_bls_month_never_published_has_no_row() -> None:
