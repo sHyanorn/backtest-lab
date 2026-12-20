@@ -19,7 +19,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 - A BLS query of 10 past years that answers a series with no rows fails, naming the series and the years, where the update dropped those years from the series and reported success (D063)
 - `validation.demo` and `validation.posthoc` need `--out`, where they wrote to `results/demo` and `results/posthoc` by default and so over the registered and quoted results (D032)
 - `data.update --csv` prints every warning with the errors, naming the check, the ticker and the date, where it printed only the count of warnings, so an unadjusted split's jump went unseen (D050)
-- A CSV import stores no file if any file has an error or cannot be written, where it stored files that failed a check of D011; a file that ends before the others gives a warning; nan and inf are refused as an empty field is, and a missing file is named where a traceback was printed (D050)
+- A CSV import stores no file if any file has an error or cannot be written, where it stored files that failed a check of D011; a file that ends before the others gives a warning; nan and inf are refused as an empty field is, and a missing file, or a field over the csv module's 131072 characters, is named with its file where a traceback was printed (D050)
 - A macro series fails at once, naming the series and the host, when its download answers 403 or the BLS API answers that its daily limit is reached, and the update carries on with the other series; other errors are retried for 30 s, a BLS query once in a run, and requests name the project in their user agent (D058, D062, D063)
 
 ## [0.2.0] - 2026-12-19

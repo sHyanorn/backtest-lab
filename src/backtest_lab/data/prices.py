@@ -83,7 +83,11 @@ def read_csv(path: Path) -> pd.DataFrame:
         raise ValueError(f"{path}, row {row}: expected {expected}")
 
     with path.open(newline="", encoding="utf-8-sig") as f:
-        rows = list(csv.reader(f))
+        reader = csv.reader(f)
+        try:
+            rows = list(reader)
+        except csv.Error as exc:  # such as a field over the csv module's 131072 characters
+            raise ValueError(f"{path}, line {reader.line_num}: {exc}") from exc
     header = rows[0] if rows else []
     if sorted(header) not in (sorted(CSV_COLUMNS), sorted([*CSV_COLUMNS, "volume"])):
         got = ",".join(header)

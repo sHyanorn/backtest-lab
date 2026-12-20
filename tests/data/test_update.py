@@ -139,6 +139,7 @@ GOOD = "date,open,high,low,close\n2024-01-02,10,11,9,10.5\n2024-01-03,10.5,11,10
         (GOOD + "\n2024-01-04,10.8,11,10\n", "row 5: expected 5 fields, got 4"),
         (GOOD + "2024-01-04,10.8,11,nan,10.9\n", "row 4: expected a number for low, got 'nan'"),
         (GOOD + "2024-01-04,10.8,11,10,inf\n", "row 4: expected a number for close, got 'inf'"),
+        (GOOD + "2024-01-04," + "1" * 131073 + "\n", "line 4: field larger than field limit"),
     ],
 )
 def test_a_csv_that_breaks_the_format_is_refused(
