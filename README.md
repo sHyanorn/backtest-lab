@@ -83,7 +83,7 @@ To use prices of your own, put each ticker's in a CSV file named after it, with 
 uv run python -m backtest_lab.data.update --csv XYZ.csv   # XYZ into data/
 ```
 
-A search also takes a strategy of your own, written like those in `src/backtest_lab/strategies/`: a frozen dataclass whose fields are the parameters, with a `warmup` and the target `weights` decided at each close ([D049](docs/DECISIONS.md#d049-strategies-outside-the-registry)). With prices in `data/`, save this as `above_average.py` and run `uv run python above_average.py`:
+A search also takes a strategy of your own, written like those in `src/backtest_lab/strategies/`: a frozen dataclass whose fields are the parameters, with a `warmup` and the target `weights` decided at each close ([D049](docs/DECISIONS.md#d049-strategies-outside-the-registry)). Before any trial runs, `run_grid` recomputes the grid's first setting on the data known at up to 20 closes where its weights change, and stops with an error naming the first close whose weights or order prices differ from those that all the data give ([D064](docs/DECISIONS.md#d064-a-search-checks-its-first-setting-for-look-ahead)). With prices in `data/`, save this as `above_average.py` and run `uv run python above_average.py`:
 
 ```python
 from dataclasses import dataclass

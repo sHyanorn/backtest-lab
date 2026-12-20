@@ -4,10 +4,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, runtime_checkable
 
+import numpy as np
 import pandas as pd
 
 from backtest_lab.data.macro import cash_rate, published
 from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, run
+
+# The most closes at which a grid's first setting is recomputed on the data known then (D064)
+LOOKAHEAD_CLOSES = 20
 
 # dataclass field metadata keys
 SYMBOL = "symbol"  # what a string parameter names
@@ -42,6 +46,22 @@ class MarketData:
         """Newest observation whose available_date is on or before each price date."""
         newest = published(self.macro[series_id], pd.DatetimeIndex(self.prices.close.index))
         return newest["value"].rename(series_id)
+
+    def known_at(self, date: pd.Timestamp) -> "MarketData":
+        """These data as known at the close of `date`: the prices up to it and the macro
+        observations available by it (D010)."""
+        p = self.prices
+        cash = p.cash_rate.loc[:date] if isinstance(p.cash_rate, pd.Series) else p.cash_rate
+        prices = replace(
+            p,
+            open=p.open.loc[:date],
+            close=p.close.loc[:date],
+            cash_rate=cash,
+            high=None if p.high is None else p.high.loc[:date],
+            low=None if p.low is None else p.low.loc[:date],
+        )
+        macro = {sid: df[df["available_date"] <= date] for sid, df in self.macro.items()}
+        return MarketData(prices=prices, macro=macro)
 
     def with_cash_rate(self, rate: float | Literal["DGS3MO"]) -> "MarketData":
         """These data with capital outside positions earning `rate` (D051, D052): a daily
@@ -94,3 +114,47 @@ def run_strategy(strategy: Strategy, data: MarketData, costs: Costs) -> Result:
     """Backtest of `strategy` on `data`, at its limit and stop prices if it states any."""
     orders = strategy_orders(strategy, data)
     return run(strategy.weights(data), data.prices, costs, orders=orders)
+
+
+def _outputs(strategy: Strategy, data: MarketData) -> dict[str, pd.DataFrame | None]:
+    """The strategy's weights and its order prices, None where it states none."""
+    orders = strategy_orders(strategy, data) or Orders()
+    return {
+        "weights": strategy.weights(data),
+        "limit prices": orders.limit,
+        "stop prices": orders.stop,
+    }
+
+
+def _row(frame: pd.DataFrame | None, i: int) -> pd.Series:
+    """Row `i` as floats; empty for a frame that is None."""
+    return pd.Series(dtype=np.float64) if frame is None else frame.iloc[i].astype(np.float64)
+
+
+def check_no_lookahead(strategy: Strategy, data: MarketData) -> None:
+    """Raise ValueError if the weights or order prices of a close change when the data end
+    there. Checked at up to LOOKAHEAD_CLOSES closes at which the weights change, spread
+    over the data, so a strategy must also give the same results each time it runs (D064).
+    """
+    full = _outputs(strategy, data)
+    weights = full["weights"]
+    assert weights is not None
+    w = weights.to_numpy(dtype=np.float64)
+    before = np.vstack([np.full((1, w.shape[1]), np.nan), w[:-1]])
+    changes = np.flatnonzero(((w != before) & ~(np.isnan(w) & np.isnan(before))).any(axis=1))
+    picks = np.linspace(0, len(changes) - 1, min(len(changes), LOOKAHEAD_CLOSES)).round()
+    for i in changes[picks.astype(int)]:
+        date = weights.index[i]
+        cut = _outputs(strategy, data.known_at(date))
+        for what, frame in full.items():
+            known, given = _row(cut[what], -1), _row(frame, i)
+            if not (
+                known.index.equals(given.index)
+                and np.array_equal(known.to_numpy(), given.to_numpy(), equal_nan=True)
+            ):
+                raise ValueError(
+                    f"{strategy!r} gives other {what} at the close of {date:%Y-%m-%d} when the"
+                    f" data end there: {known.to_dict()} where all the data give"
+                    f" {given.to_dict()}. Each close's {what} must come from the data up to it,"
+                    " and the same data must give the same results (D064)"
+                )

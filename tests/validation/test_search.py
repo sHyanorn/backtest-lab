@@ -78,6 +78,16 @@ class DipBuyer:
 
 
 @dataclass(frozen=True)
+class LowBuyer(DipBuyer):
+    """DipBuyer with its limit at the next day's low, which no close knows."""
+
+    def orders(self, data: MarketData) -> Orders:
+        assert data.prices.low is not None
+        low = data.prices.low[[self.ticker]].shift(-1)
+        return Orders(limit=low.where(self.weights(data) > 0))
+
+
+@dataclass(frozen=True)
 class SlowCrossover(MovingAverageCrossover):
     """A crossover whose weights take `seconds` to compute."""
 
@@ -173,6 +183,29 @@ def test_trials_of_a_strategy_with_orders_fill_at_its_prices(processes: int) -> 
         np.testing.assert_array_equal(trials.returns[i].to_numpy(), expected)
         at_open = run(weights, data.prices).returns.loc[trials.returns.index].to_numpy()
         assert not np.array_equal(expected, at_open)
+
+
+def test_a_search_refuses_order_prices_that_read_later_data() -> None:
+    data = synthetic_market(n=200)
+    assert data.prices.low is not None
+    entry = int(np.argmax(DipBuyer(days=10).weights(data)["SPY"].to_numpy() > 0))
+    first = data.prices.close.index[entry]
+    next_low = float(data.prices.low["SPY"].iloc[entry + 1])
+    calls: list[tuple[int, int]] = []
+    with pytest.raises(ValueError) as info:
+        run_grid(
+            LowBuyer,
+            Grid.of({"days": [10, 20]}),
+            data,
+            processes=1,
+            progress=lambda *a: calls.append(a),
+        )
+    assert str(info.value).startswith(
+        "LowBuyer(ticker='SPY', days=10, dip=0.005) gives other limit prices at the close of"
+        f" {first:%Y-%m-%d} when the data end there: {{'SPY': nan}} where all the data give"
+        f" {{'SPY': {next_low!r}}}"
+    )
+    assert calls == []  # before any trial
 
 
 def test_results_do_not_depend_on_the_number_of_processes() -> None:

@@ -1,3 +1,6 @@
+import re
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -14,6 +17,7 @@ from backtest_lab.strategies import (
     Strategy,
     TimeSeriesMomentum,
 )
+from backtest_lab.validation.search import Grid, run_grid
 
 N = 400
 DATES = pd.bdate_range("2022-01-03", periods=N).as_unit("us")
@@ -78,18 +82,12 @@ class PeekingCrossover(MovingAverageCrossover):
         return honest.shift(-1).fillna(honest)
 
 
-def _known_at(data: MarketData, t: int) -> MarketData:
-    prices = Prices(open=data.prices.open.iloc[: t + 1], close=data.prices.close.iloc[: t + 1])
-    macro = {sid: df[df["available_date"] <= DATES[t]] for sid, df in data.macro.items()}
-    return MarketData(prices=prices, macro=macro)
-
-
 def _assert_no_lookahead(strategy: Strategy) -> None:
     """Each day's weights equal the ones computed from the data known that day."""
     data = _market(seed=3)
     full = strategy.weights(data)
     assert np.ptp(full.dropna().to_numpy(), axis=0).any()  # a constant signal would hide a leak
-    causal = [strategy.weights(_known_at(data, t)).iloc[-1].to_numpy() for t in range(N)]
+    causal = [strategy.weights(data.known_at(DATES[t])).iloc[-1].to_numpy() for t in range(N)]
     np.testing.assert_array_equal(np.vstack(causal), full.to_numpy())
 
 
@@ -113,6 +111,106 @@ def test_weights_use_only_data_known_that_day(strategy: Strategy) -> None:
 def test_a_one_day_peek_is_caught() -> None:
     with pytest.raises(AssertionError):
         _assert_no_lookahead(PeekingCrossover(fast=10, slow=200))
+
+
+@dataclass(frozen=True)
+class AboveAverage:
+    """README's strategy: long while the close is above its moving average, flat otherwise."""
+
+    ticker: str = "SPY"
+    days: int = 200
+
+    @property
+    def warmup(self) -> int:
+        return self.days - 1
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        average = close.rolling(self.days).mean()
+        return (close > average).astype(float).where(average.notna()).to_frame(self.ticker)
+
+
+@dataclass(frozen=True)
+class MonthEndAverage:
+    """Long while the month's last close is above the average of the last `months` of them,
+    spread back over the month with bfill, so each day sees its month's last close."""
+
+    ticker: str = "SPY"
+    months: int = 2
+
+    @property
+    def warmup(self) -> int:
+        return 0
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        last = close.resample("ME").last()
+        average = last.rolling(self.months).mean()
+        above = (last > average).astype(float).where(average.notna())
+        return above.reindex(close.index, method="bfill").to_frame(self.ticker)
+
+
+@dataclass(frozen=True)
+class FlatAtTheEnd:
+    """Long, and flat at the last close of the data it is given, so in a backtest its
+    weights change only on the last day."""
+
+    ticker: str = "SPY"
+
+    @property
+    def warmup(self) -> int:
+        return 0
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        w = pd.Series(1.0, index=data.prices.close.index)
+        w.iloc[-1] = 0.0
+        return w.to_frame(self.ticker)
+
+
+def _grid_of(strategy: Strategy) -> Grid:
+    """The grid whose one point is `strategy`'s setting."""
+    params = dict(vars(strategy))
+    name = next(iter(params))
+    return Grid.of({name: [params.pop(name)]}, params)
+
+
+def _first_peek(strategy: Strategy, data: MarketData) -> tuple[pd.Timestamp, str]:
+    """The first close whose weights differ when the data end there, and the error naming
+    it."""
+    full = strategy.weights(data)
+    for t in range(N):
+        cut = strategy.weights(data.known_at(DATES[t])).iloc[-1]
+        if not np.array_equal(cut.to_numpy(), full.iloc[t].to_numpy(), equal_nan=True):
+            return DATES[t], (
+                f"{strategy!r} gives other weights at the close of {DATES[t]:%Y-%m-%d} when the"
+                f" data end there: {cut.to_dict()} where all the data give"
+                f" {full.iloc[t].to_dict()}"
+            )
+    raise AssertionError(f"{strategy!r} reads no later data")
+
+
+@pytest.mark.parametrize(
+    "strategy", [PeekingCrossover(fast=10, slow=50), MonthEndAverage(months=2)], ids=repr
+)
+def test_a_search_names_the_first_close_whose_weights_read_later_data(
+    strategy: Strategy,
+) -> None:
+    data = _market(seed=3)
+    _, message = _first_peek(strategy, data)
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}"):
+        run_grid(type(strategy), _grid_of(strategy), data, processes=1)
+
+
+def test_a_search_refuses_weights_that_change_only_on_the_last_day() -> None:
+    first, message = _first_peek(FlatAtTheEnd(), _market(seed=3))
+    assert first == DATES[0]
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}"):
+        run_grid(FlatAtTheEnd, _grid_of(FlatAtTheEnd()), _market(seed=3), processes=1)
+
+
+@pytest.mark.parametrize("strategy", [*CASES, AboveAverage()], ids=repr)
+def test_a_search_runs_strategies_that_read_no_later_data(strategy: Strategy) -> None:
+    run_grid(type(strategy), _grid_of(strategy), _market(seed=3), processes=1)
 
 
 @pytest.mark.parametrize("strategy", CASES, ids=repr)

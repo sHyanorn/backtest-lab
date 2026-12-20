@@ -16,6 +16,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ### Fixed
 
+- `run_grid` stops before any trial runs, naming the first close at which the first setting's weights or order prices differ once the data end there, where a strategy outside the registry that read later prices got a report as if it did not (D064)
 - A BLS query of 10 past years that answers a series with no rows fails, naming the series and the years, where the update dropped those years from the series and reported success (D063)
 - `validation.demo` and `validation.posthoc` need `--out`, where they wrote to `results/demo` and `results/posthoc` by default and so over the registered and quoted results (D032)
 - `data.update --csv` prints every warning with the errors, naming the check, the ticker and the date, where it printed only the count of warnings, so an unadjusted split's jump went unseen (D050)

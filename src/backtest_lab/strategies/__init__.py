@@ -7,6 +7,7 @@ from backtest_lab.strategies.base import (
     MarketData,
     Ordering,
     Strategy,
+    check_no_lookahead,
     run_strategy,
     strategy_orders,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "Strategy",
     "StrategyRef",
     "TimeSeriesMomentum",
+    "check_no_lookahead",
     "run_strategy",
     "strategy_class",
     "strategy_name",
