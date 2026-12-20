@@ -7,7 +7,7 @@
 
 ## M1 Data layer
 - [x] Price data fetching (yfinance) with retries and caching
-- [x] FRED macro data fetching
+- [x] Macro data fetching (H.15 and the BLS API, D062, D063)
 - [x] Parquet storage and DuckDB query wrapper
 - [x] Data quality checks with a report
 - [x] Weekly update via GitHub Actions
