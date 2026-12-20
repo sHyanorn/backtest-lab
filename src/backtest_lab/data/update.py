@@ -26,7 +26,14 @@ import pandas as pd
 
 from backtest_lab.data import macro, prices
 from backtest_lab.data.fetch import FetchError
-from backtest_lab.data.quality import Severity, build_report, check_macro, check_prices
+from backtest_lab.data.quality import (
+    Severity,
+    build_report,
+    check_macro,
+    check_prices,
+    trading_days,
+    weekday_gaps,
+)
 from backtest_lab.data.store import macro_file, price_file, raw_dir
 from backtest_lab.data.universe import TICKERS
 
@@ -98,11 +105,18 @@ def run(
 def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
     """Read and check the prices of every CSV file, then store them if none has an error."""
     frames = {path.stem: prices.read_csv(path) for path in files}
+    # The dates of the prices already stored are trading days too, so one file's missing
+    # days are found; with none stored, a run of weekdays without a bar is taken as a gap.
+    stored = {
+        path.stem: pd.read_parquet(path, columns=["date"]).set_index("date")
+        for path in sorted((raw_dir(data_dir) / "prices").glob("*.parquet"))
+    }
+    calendar = trading_days(stored) if stored else weekday_gaps(frames)
     # A file that ends before the others covers the range its user chose, such as that of
     # a delisted stock, so it is only a warning here.
     issues = [
         replace(i, severity=Severity.WARNING) if i.check == "stale" else i
-        for i in check_prices(frames)
+        for i in check_prices(frames, calendar)
     ]
     report = build_report(issues, {})
     if report["ok"]:

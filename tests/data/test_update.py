@@ -253,3 +253,45 @@ def test_a_csv_that_ends_before_the_others_is_imported_with_a_warning(
     assert line in capsys.readouterr().out.splitlines()
     stored = load_prices(connect(raw_dir(tmp_path / "data")), ["AAA", "OLD"])
     assert stored.close["OLD"].last_valid_index() == pd.Timestamp(last)
+
+
+def _gaps(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("WARNING gap")]
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["spy_stored", "nothing_stored"])
+def test_a_csv_missing_trading_days_is_imported_with_a_gap_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], stored: bool
+) -> None:
+    bars = _bars(synthetic_market(n=300, seed=4).prices)
+    if stored:
+        assert _import(tmp_path, "SPY.csv", bars.to_csv(index=False)) == 0
+        capsys.readouterr()
+    missing = bars["date"].iloc[150:155]
+    assert _import(tmp_path, "H5.csv", bars.drop(index=missing.index).to_csv(index=False)) == 0
+    assert _gaps(capsys.readouterr().out) == [
+        f"WARNING gap H5 {day}: no bar on a trading day" for day in missing
+    ]
+    assert load_prices(connect(raw_dir(tmp_path / "data")), ["H5"]).close.notna().sum().sum() == 295
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["spy_stored", "nothing_stored"])
+def test_a_complete_csv_has_no_gap_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], stored: bool
+) -> None:
+    bars = _bars(synthetic_market(n=300, seed=4).prices)
+    if stored:
+        assert _import(tmp_path, "SPY.csv", bars.to_csv(index=False)) == 0
+    assert _import(tmp_path, "XYZ.csv", bars.to_csv(index=False)) == 0
+    assert _gaps(capsys.readouterr().out) == []
+
+
+def test_two_weekdays_without_a_bar_are_no_gap_without_stored_prices(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Such as the two days markets closed for Hurricane Sandy in 2012.
+    bars = _bars(synthetic_market(n=300, seed=4).prices)
+    assert (
+        _import(tmp_path, "XYZ.csv", bars.drop(index=bars.index[150:152]).to_csv(index=False)) == 0
+    )
+    assert _gaps(capsys.readouterr().out) == []

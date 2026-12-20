@@ -14,6 +14,8 @@ ADJ_TOL = 1e-5  # relative error allowed in the adjustment factor
 OHLC_TOL = 1e-6  # relative slack for rounding in high/low bounds
 JUMP_Z = 10.0  # robust z-score of a daily log return that is flagged for review
 GAP_SHARE = 0.5  # a date is a trading day if at least this share of live tickers has a bar
+# Weekdays in a row without a bar that make a gap in an import with no stored prices (D050)
+GAP_WEEKDAYS = 3
 # Macro series older than this (days before the latest price date) are flagged.
 MACRO_MAX_AGE = {"daily": 7, "monthly": 75}
 
@@ -115,7 +117,7 @@ def _check_ticker(ticker: str, df: pd.DataFrame, trading: pd.DatetimeIndex) -> l
     return issues
 
 
-def _trading_days(frames: Mapping[str, pd.DataFrame]) -> pd.DatetimeIndex:
+def trading_days(frames: Mapping[str, pd.DataFrame]) -> pd.DatetimeIndex:
     """Dates on which at least GAP_SHARE of the tickers trading at the time have a bar."""
     present = (
         pd.DataFrame({t: pd.Series(True, index=df.index.unique()) for t, df in frames.items()})
@@ -134,15 +136,34 @@ def _trading_days(frames: Mapping[str, pd.DataFrame]) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(present.index[share >= GAP_SHARE])
 
 
-def check_prices(frames: Mapping[str, pd.DataFrame]) -> list[Issue]:
-    """Check normalized price frames keyed by ticker."""
+def weekday_gaps(frames: Mapping[str, pd.DataFrame]) -> pd.DatetimeIndex:
+    """The weekdays inside a frame's dates in a run of at least GAP_WEEKDAYS without its bar."""
+    gaps = pd.DatetimeIndex([])
+    for df in frames.values():
+        if df.empty:
+            continue
+        weekdays = pd.bdate_range(df.index.min(), df.index.max())
+        absent = ~weekdays.isin(df.index)
+        run = np.cumsum(~absent)  # the bars before each weekday name the run it is in
+        long = absent & (np.bincount(run, weights=absent)[run] >= GAP_WEEKDAYS)
+        gaps = gaps.union(weekdays[long])
+    return gaps
+
+
+def check_prices(
+    frames: Mapping[str, pd.DataFrame], calendar: pd.DatetimeIndex | None = None
+) -> list[Issue]:
+    """Check normalized price frames keyed by ticker. A date is a trading day if it is in
+    `calendar` or at least GAP_SHARE of the tickers trading at the time have a bar."""
     issues = [
         Issue("empty", Severity.ERROR, t, None, "no rows") for t, df in frames.items() if df.empty
     ]
     frames = {t: df for t, df in frames.items() if not df.empty}
     if not frames:
         return issues
-    trading = _trading_days(frames)
+    trading = trading_days(frames)
+    if calendar is not None:
+        trading = trading.union(calendar)
     latest = max(df.index.max() for df in frames.values())
     for ticker, df in frames.items():
         issues += _check_ticker(ticker, df, trading)
