@@ -123,7 +123,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.csv:
         try:
             report = import_csv(args.data_dir, args.csv)
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
+            # str() quotes the path with repr, which doubles each backslash on Windows.
+            print(f"{exc.filename}: {exc.strerror}" if exc.filename else exc, file=sys.stderr)
+            return 1
+        except ValueError as exc:
             print(exc, file=sys.stderr)
             return 1
     else:

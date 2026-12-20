@@ -194,7 +194,7 @@ def test_an_import_with_a_bad_file_stores_none(tmp_path: Path, bad: str) -> None
 def test_a_missing_csv_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = tmp_path / "XYZ.csv"
     assert update.main(["--data-dir", str(tmp_path / "data"), "--csv", str(path)]) == 1
-    assert str(path) in capsys.readouterr().err
+    assert capsys.readouterr().err.startswith(f"{path}: ")
     assert not (tmp_path / "data").exists()
 
 
