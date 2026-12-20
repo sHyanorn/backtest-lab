@@ -220,3 +220,19 @@ def test_a_csv_import_prints_its_warnings(
     assert capsys.readouterr().out.splitlines()[1:] == [
         f"WARNING jump XYZ {split}: log return -0.685"
     ]
+
+
+def test_an_import_whose_write_fails_stores_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = tmp_path / "data"
+    blocked = raw_dir(data) / "prices" / "BBB.parquet.tmp"
+    blocked.mkdir(parents=True)  # BBB's file cannot be written
+    before = sorted(data.rglob("*"))
+    files = []
+    for ticker in ("AAA", "BBB", "CCC"):
+        files.append(str(tmp_path / f"{ticker}.csv"))
+        (tmp_path / f"{ticker}.csv").write_text(GOOD, encoding="utf-8")
+    assert update.main(["--data-dir", str(data), "--csv", *files]) == 1
+    assert "BBB.parquet.tmp" in capsys.readouterr().err
+    assert sorted(data.rglob("*")) == before

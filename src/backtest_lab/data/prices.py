@@ -2,7 +2,7 @@
 
 import csv
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -14,7 +14,7 @@ import pandas as pd
 import yfinance as yf
 
 from backtest_lab.data.fetch import FetchError, with_retries
-from backtest_lab.data.store import PRICE_COLUMNS, price_file, write_parquet_atomic
+from backtest_lab.data.store import PRICE_COLUMNS, price_file, write_parquet_together
 
 EXCHANGE_TZ = ZoneInfo("America/New_York")
 _YF_COLUMNS = {
@@ -121,11 +121,15 @@ def read_csv(path: Path) -> pd.DataFrame:
     )
 
 
-def save(data: pd.DataFrame, root: Path, ticker: str) -> None:
-    """Write the ticker's bars to its file under the raw directory `root`."""
+def save(frames: Mapping[str, pd.DataFrame], root: Path) -> None:
+    """Write each ticker's bars to its file under the raw directory `root`, all or none."""
+    write_parquet_together({price_file(root, t): _stored(df, t) for t, df in frames.items()})
+
+
+def _stored(data: pd.DataFrame, ticker: str) -> pd.DataFrame:
     out = data.reset_index()
     out.insert(0, "ticker", ticker)
-    write_parquet_atomic(out, price_file(root, ticker))
+    return out
 
 
 def exchange_today() -> date:
@@ -171,5 +175,5 @@ def update_ticker(
             kind = UpdateKind.INCREMENTAL
     if data.index.has_duplicates:
         raise FetchError(ticker, "duplicate dates in fetched data")
-    save(data, root, ticker)
+    save({ticker: data}, root)
     return kind

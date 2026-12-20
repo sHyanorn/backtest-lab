@@ -99,8 +99,7 @@ def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
     frames = {path.stem: prices.read_csv(path) for path in files}
     report = build_report(check_prices(frames), {})
     if report["ok"]:
-        for ticker, df in frames.items():
-            prices.save(df, raw_dir(data_dir), ticker)
+        prices.save(frames, raw_dir(data_dir))
     return report
 
 

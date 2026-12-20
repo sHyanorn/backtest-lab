@@ -4,7 +4,7 @@
 """
 
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import duckdb
@@ -30,10 +30,25 @@ def macro_file(raw: Path, series_id: str) -> Path:
 
 def write_parquet_atomic(df: pd.DataFrame, path: Path) -> None:
     """Write `df` so readers never see a partial file, on POSIX and Windows."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    df.to_parquet(tmp, index=False)
-    os.replace(tmp, path)
+    write_parquet_together({path: df})
+
+
+def write_parquet_together(frames: Mapping[Path, pd.DataFrame]) -> None:
+    """Write each frame to its path, or none if a write fails: every frame goes to a
+    temporary file first, and they are renamed into place once all are written."""
+    tmps: list[Path] = []
+    try:
+        for path, df in frames.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmps.append(path.with_name(path.name + ".tmp"))
+            df.to_parquet(tmps[-1], index=False)
+    except BaseException:
+        for tmp in tmps:
+            if tmp.is_file():
+                tmp.unlink()
+        raise
+    for tmp, path in zip(tmps, frames, strict=True):
+        os.replace(tmp, path)
 
 
 def connect(root: Path) -> duckdb.DuckDBPyConnection:
