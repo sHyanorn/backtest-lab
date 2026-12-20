@@ -11,10 +11,11 @@ from typing import Any
 import pandas as pd
 import pytest
 
-from backtest_lab.data import macro
+from backtest_lab.data import macro, update
 from backtest_lab.data.fetch import FetchError
 from backtest_lab.data.macro import cash_rate, observations
 from backtest_lab.data.prices import exchange_today
+from backtest_lab.data.store import macro_file, write_parquet_atomic
 
 FIXTURES = Path(__file__).parent / "macro"
 
@@ -31,6 +32,7 @@ def fred(text: str, series_id: str) -> pd.DataFrame:
 @pytest.fixture(autouse=True)
 def _no_cached_bls_queries() -> None:
     macro._bls.cache_clear()
+    macro._BLS_FAILURES.clear()
 
 
 DAILY_CSV = """observation_date,DGS10
@@ -265,6 +267,32 @@ def test_a_failed_bls_query_is_sent_twice_at_most(monkeypatch: pytest.MonkeyPatc
     )
     assert len(requests) == 2
     assert delays == [2.0]
+
+
+def test_a_failed_bls_query_is_sent_twice_in_a_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The second series shares the query, so it fails without sending it again.
+    fake = FakeSources()
+
+    def answer(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        if isinstance(request.data, bytes) and json.loads(request.data)["startyear"] == "1957":
+            fake.queries.append(json.loads(request.data))
+            raise _http_error(500, "Internal Server Error")
+        return fake(request, timeout)
+
+    def update_series(series_id: str, root: Path) -> None:
+        write_parquet_atomic(
+            macro.download(series_id, sleep=lambda s: None), macro_file(root, series_id)
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    report = update.run(
+        tmp_path, tickers=(), series=("CPIAUCSL", "UNRATE"), update_macro=update_series
+    )
+    reason = "HTTPError: HTTP Error 500: Internal Server Error"
+    assert report["fetch_failures"] == {"CPIAUCSL": reason, "UNRATE": reason}
+    assert [q["startyear"] for q in fake.queries] == ["1947", "1957", "1957"]
 
 
 def test_a_bls_month_never_published_has_no_row() -> None:

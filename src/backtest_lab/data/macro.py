@@ -217,6 +217,21 @@ def _bls(start: int, end: int) -> dict[str, list[dict[str, Any]]]:
     return {s["seriesID"]: s["data"] for s in reply["Results"]["series"]}
 
 
+# The reason each failed BLS query failed, kept like the answers `_bls` keeps.
+_BLS_FAILURES: dict[tuple[int, int], str] = {}
+
+
+def _bls_retried(start: int, end: int, sleep: Callable[[float], None]) -> dict[str, Any]:
+    """`_bls`, sent once more if it fails, and not again in the same run once it has
+    failed, since each query counts against the daily limit."""
+    if (start, end) not in _BLS_FAILURES:
+        try:
+            return with_retries(partial(_bls, start, end), "BLS", attempts=2, sleep=sleep)
+        except FetchError as exc:
+            _BLS_FAILURES[start, end] = exc.reason
+    raise FetchError("BLS", _BLS_FAILURES[start, end])
+
+
 def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.DataFrame:
     """Fetch and parse a series; an error page fails parsing and is retried (D012)."""
     if series_id in H15:
@@ -229,8 +244,7 @@ def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.
     this_year = years[-1][1]
     for start, end in years:
         try:
-            # Each query counts against the daily limit, so a failed one is sent once more.
-            reply = with_retries(partial(_bls, start, end), series_id, attempts=2, sleep=sleep)
+            reply = _bls_retried(start, end, sleep)
         except FetchError as exc:
             raise FetchError(series_id, exc.reason) from exc
         # Until its January figures come out, a query of the current year alone may
