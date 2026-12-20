@@ -16,7 +16,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ### Fixed
 
-- The data update fails at once, naming the series and the host, when a download answers 403 or the BLS API answers that its daily limit is reached; other errors are retried for 30 s, and requests name the project in their user agent (D058, D062, D063)
+- A macro series fails at once, naming the series and the host, when its download answers 403 or the BLS API answers that its daily limit is reached, and the update carries on with the other series; other errors are retried for 30 s, and requests name the project in their user agent (D058, D062, D063)
 
 ## [0.2.0] - 2026-12-19
 
