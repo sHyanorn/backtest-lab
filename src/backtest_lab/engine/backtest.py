@@ -168,7 +168,7 @@ class Result:
     turnover: pd.Series  # sum of |weight change| traded at each open
     costs: pd.Series  # fraction of the open's value paid in fees and slippage
     borrow: pd.Series  # fraction of the previous close's value paid to borrow its shorts
-    weights: pd.DataFrame  # positions held from each day's open or fill, 0 after an exit
+    weights: pd.DataFrame  # positions held from each day's open or fill, 0 from the day of an exit
     start: pd.Timestamp | None  # first date whose return follows a valid signal
 
 
