@@ -236,3 +236,19 @@ def test_an_import_whose_write_fails_stores_none(
     assert update.main(["--data-dir", str(data), "--csv", *files]) == 1
     assert "BBB.parquet.tmp" in capsys.readouterr().err
     assert sorted(data.rglob("*")) == before
+
+
+def test_a_csv_that_ends_before_the_others_is_imported_with_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A delisted stock, or a file exported earlier: the range is the user's own.
+    bars = _bars(synthetic_market(n=30, seed=4).prices)
+    (tmp_path / "AAA.csv").write_text(bars.to_csv(index=False), encoding="utf-8")
+    (tmp_path / "OLD.csv").write_text(bars.iloc[:-10].to_csv(index=False), encoding="utf-8")
+    files = [str(tmp_path / "AAA.csv"), str(tmp_path / "OLD.csv")]
+    assert update.main(["--data-dir", str(tmp_path / "data"), "--csv", *files]) == 0
+    last, latest = bars["date"].iloc[-11], bars["date"].iloc[-1]
+    line = f"WARNING stale OLD {last}: last bar before the latest date {latest}"
+    assert line in capsys.readouterr().out.splitlines()
+    stored = load_prices(connect(raw_dir(tmp_path / "data")), ["AAA", "OLD"])
+    assert stored.close["OLD"].last_valid_index() == pd.Timestamp(last)
