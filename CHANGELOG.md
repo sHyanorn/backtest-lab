@@ -17,7 +17,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 ### Fixed
 
 - Python exits after a search is cancelled or interrupted, where it could wait forever at exit once a worker was terminated while it sent a result (D017)
-- `run_grid` stops before any trial runs, naming the first close at which the first setting's weights or order prices differ once the data end there, where a strategy outside the registry that read later prices got a report as if it did not (D064)
+- `run_grid` stops before any trial runs when its first or last setting gives other weights or order prices at a close once the data end there, checking up to 20 closes where they change and naming the earliest of those that differs, where a strategy outside the registry that read later prices got a report as if it did not (D064)
 - A CSV import gives a gap warning for each trading day of the prices already stored on which a file has no bar, and with none stored for each weekday in a run of three or more without one, where a single file missing up to 21 trading days gave none (D050)
 - `data.update.run` sends its BLS queries again when it runs a second time in one process, as in a notebook, where it reused the answers and failures of the first run (D063)
 - A BLS query of 10 past years that answers a series with no rows fails, naming the series and the years, where the update dropped those years from the series and reported success (D063)

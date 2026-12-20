@@ -329,8 +329,8 @@ def run_grid(
 
     `strategy` is a registered name or a strategy class. Worker processes import the
     class from its module; one they cannot load, such as a class defined in a notebook,
-    runs in this process with a warning (D049, D053). Before any trial runs, the first
-    setting must pass `check_no_lookahead` (D064).
+    runs in this process with a warning (D049, D053). Before any trial runs, the first and
+    last settings must pass `check_no_lookahead` (D064).
 
     Each trial is a deterministic function of its parameters, and results are
     collected in grid order. `progress(done, total)` is called after each trial.
@@ -345,7 +345,8 @@ def run_grid(
     params = grid.params()
     for p in params:  # fail on an invalid combination before any work
         cls(**p)
-    check_no_lookahead(cls(**params[0]), data)
+    for p in [params[0], params[-1]] if len(params) > 1 else params:
+        check_no_lookahead(cls(**p), data)
     if ledger is not None:
         ledger.check()
     workers = min(processes or process_cpu_count() or 1, len(params))

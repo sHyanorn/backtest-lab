@@ -1,5 +1,6 @@
 import json
 import multiprocessing
+import re
 import subprocess
 import sys
 import time
@@ -121,6 +122,18 @@ class LowBuyer(DipBuyer):
 
 
 @dataclass(frozen=True)
+class AddOnBuyer(DipBuyer):
+    """DipBuyer with a limit at the next day's low on the closes where it stays long, so
+    its limit prices change on closes where its weights do not."""
+
+    def orders(self, data: MarketData) -> Orders:
+        assert data.prices.low is not None
+        weights = self.weights(data)
+        low = data.prices.low[[self.ticker]].shift(-1)
+        return Orders(limit=low.where((weights > 0) & (weights == weights.shift())))
+
+
+@dataclass(frozen=True)
 class SparseDipBuyer(DipBuyer):
     """DipBuyer whose limit frame has rows only for the closes that set a limit."""
 
@@ -231,9 +244,6 @@ def test_trials_of_a_strategy_with_orders_fill_at_its_prices(processes: int) -> 
 def test_a_search_refuses_order_prices_that_read_later_data() -> None:
     data = synthetic_market(n=200)
     assert data.prices.low is not None
-    entry = int(np.argmax(DipBuyer(days=10).weights(data)["SPY"].to_numpy() > 0))
-    first = data.prices.close.index[entry]
-    next_low = float(data.prices.low["SPY"].iloc[entry + 1])
     calls: list[tuple[int, int]] = []
     with pytest.raises(ValueError) as info:
         run_grid(
@@ -243,12 +253,22 @@ def test_a_search_refuses_order_prices_that_read_later_data() -> None:
             processes=1,
             progress=lambda *a: calls.append(a),
         )
-    assert str(info.value).startswith(
-        "LowBuyer(ticker='SPY', days=10, dip=0.005) gives other limit prices at the close of"
-        f" {first:%Y-%m-%d} when the data end there: {{'SPY': nan}} where all the data give"
-        f" {{'SPY': {next_low!r}}}"
+    named = "LowBuyer(ticker='SPY', days=10, dip=0.005) gives other limit prices at the close of "
+    message = str(info.value)
+    assert message.startswith(named)
+    close = pd.Timestamp(message[len(named) :][:10])
+    next_low = float(data.prices.low["SPY"].iloc[data.prices.close.index.searchsorted(close) + 1])
+    assert message.startswith(
+        f"{named}{close:%Y-%m-%d} when the data end there: {{'SPY': nan}} where all the data"
+        f" give {{'SPY': {next_low!r}}}"
     )
     assert calls == []  # before any trial
+
+
+def test_a_search_refuses_order_prices_that_read_later_data_where_the_weights_hold() -> None:
+    strategy = AddOnBuyer(days=10)
+    with pytest.raises(ValueError, match=f"^{re.escape(repr(strategy))} gives other limit prices"):
+        run_grid(AddOnBuyer, Grid.of({"days": [10]}), synthetic_market(n=200), processes=1)
 
 
 def test_a_search_refuses_orders_without_a_row_per_price_date_as_a_backtest_does() -> None:

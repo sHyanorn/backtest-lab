@@ -10,7 +10,7 @@ import pandas as pd
 from backtest_lab.data.macro import cash_rate, published
 from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, check_frames, run
 
-# The most closes at which a grid's first setting is recomputed on the data known then (D064)
+# The most closes at which a setting is recomputed on the data known then (D064)
 LOOKAHEAD_CLOSES = 20
 
 # dataclass field metadata keys
@@ -133,15 +133,20 @@ def _row(frame: pd.DataFrame | None, i: int) -> pd.Series:
 
 def check_no_lookahead(strategy: Strategy, data: MarketData) -> None:
     """Raise ValueError if the weights or order prices of a close change when the data end
-    there. Checked at up to LOOKAHEAD_CLOSES closes at which the weights change, spread
-    over the data, so a strategy must also give the same results each time it runs (D064).
+    there. Checked at up to LOOKAHEAD_CLOSES closes at which the weights or an order price
+    change, spread from the first such close to the last, so a strategy must also give the
+    same results each time it runs (D064).
     """
     full = _outputs(strategy, data)
     weights = full["weights"]
     assert weights is not None
-    w = weights.to_numpy(dtype=np.float64)
-    before = np.vstack([np.full((1, w.shape[1]), np.nan), w[:-1]])
-    changes = np.flatnonzero(((w != before) & ~(np.isnan(w) & np.isnan(before))).any(axis=1))
+    changed = np.zeros(len(weights), dtype=bool)
+    for frame in full.values():
+        if frame is not None:
+            v = frame.to_numpy(dtype=np.float64)
+            before = np.vstack([np.full((1, v.shape[1]), np.nan), v[:-1]])
+            changed |= ((v != before) & ~(np.isnan(v) & np.isnan(before))).any(axis=1)
+    changes = np.flatnonzero(changed)
     picks = np.linspace(0, len(changes) - 1, min(len(changes), LOOKAHEAD_CLOSES)).round()
     for i in changes[picks.astype(int)]:
         date = weights.index[i]

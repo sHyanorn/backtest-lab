@@ -151,20 +151,49 @@ class MonthEndAverage:
 
 
 @dataclass(frozen=True)
-class FlatAtTheEnd:
-    """Long, and flat at the last close of the data it is given, so in a backtest its
-    weights change only on the last day."""
+class ExitBeforeTheFall:
+    """Long, and flat for good from the close before the first daily fall of more than
+    `fall`, so its weights change once after the first close, at a close that only the
+    next one reveals."""
 
     ticker: str = "SPY"
+    fall: float = 0.02
 
     @property
     def warmup(self) -> int:
         return 0
 
     def weights(self, data: MarketData) -> pd.DataFrame:
-        w = pd.Series(1.0, index=data.prices.close.index)
-        w.iloc[-1] = 0.0
-        return w.to_frame(self.ticker)
+        close = data.prices.close[self.ticker]
+        falls = close.pct_change().shift(-1) < -self.fall
+        return (1.0 - falls.cummax().astype(float)).to_frame(self.ticker)
+
+
+@dataclass(frozen=True)
+class Rebalanced(AboveAverage):
+    """AboveAverage at the last close of each `freq` period, held over the period with
+    bfill, so each day sees its period's last close; "D" is AboveAverage itself."""
+
+    freq: str = "D"
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        weights = super().weights(data)
+        if self.freq == "D":
+            return weights
+        return weights.resample(self.freq).last().reindex(weights.index, method="bfill")
+
+
+@dataclass(frozen=True)
+class Leading(AboveAverage):
+    """AboveAverage on the close `lead` days later; a lead of 0 is AboveAverage itself."""
+
+    lead: int = 0
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[self.ticker]
+        average = close.rolling(self.days).mean()
+        ahead = close.shift(-self.lead).fillna(close)
+        return (ahead > average).astype(float).where(average.notna()).to_frame(self.ticker)
 
 
 def _grid_of(strategy: Strategy) -> Grid:
@@ -201,11 +230,31 @@ def test_a_search_names_the_first_close_whose_weights_read_later_data(
         run_grid(type(strategy), _grid_of(strategy), data, processes=1)
 
 
-def test_a_search_refuses_weights_that_change_only_on_the_last_day() -> None:
-    first, message = _first_peek(FlatAtTheEnd(), _market(seed=3))
-    assert first == DATES[0]
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}"):
-        run_grid(FlatAtTheEnd, _grid_of(FlatAtTheEnd()), _market(seed=3), processes=1)
+def test_a_search_refuses_weights_that_read_later_data_only_at_their_last_change() -> None:
+    strategy, data = ExitBeforeTheFall(), _market(seed=3)
+    weights = strategy.weights(data)["SPY"]
+    changes = DATES[weights.ne(weights.shift()).to_numpy()]
+    assert len(changes) == 2  # the first close, and the exit
+    exit_ = changes[-1]
+    with pytest.raises(ValueError, match=f"^{re.escape(repr(strategy))}") as info:
+        run_grid(ExitBeforeTheFall, _grid_of(strategy), data, processes=1)
+    assert str(info.value).startswith(
+        f"{strategy!r} gives other weights at the close of {exit_:%Y-%m-%d} when the data end"
+        " there: {'SPY': 1.0} where all the data give {'SPY': 0.0}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("strategy", "grid"),
+    [(Rebalanced, Grid.of({"freq": ["D", "W", "ME"]})), (Leading, Grid.of({"lead": [0, 1, 5]}))],
+    ids=["freq", "lead"],
+)
+def test_a_search_refuses_a_grid_whose_last_setting_reads_later_data(
+    strategy: type[AboveAverage], grid: Grid
+) -> None:
+    last = strategy(**grid.params()[-1])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=f"^{re.escape(repr(last))} gives other weights"):
+        run_grid(strategy, grid, _market(seed=3), processes=1)
 
 
 @pytest.mark.parametrize("strategy", [*CASES, AboveAverage()], ids=repr)
