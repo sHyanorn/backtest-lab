@@ -3,6 +3,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date
 from email.message import Message
 from pathlib import Path
 from typing import Any
@@ -229,9 +230,27 @@ def test_the_bls_daily_limit_fails_at_once(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(FetchError) as info:
         macro.download("CPIAUCSL", sleep=delays.append)
     assert info.value.source == "CPIAUCSL"
-    assert info.value.reason.startswith("api.bls.gov answered its daily limit: Request could")
+    assert info.value.reason == (
+        "api.bls.gov allows about 25 queries a day from one address and this address has used"
+        f" them; this run needs {len(macro._bls_years())}, one for each 10 years since 1947."
+        " Run the update again the next day"
+    )
     assert len(requests) == 1
     assert delays == []
+
+
+@pytest.mark.parametrize(
+    ("year", "queries", "last"), [(2026, 8, (2017, 2026)), (2027, 9, (2027, 2027))]
+)
+def test_a_run_asks_bls_one_query_for_each_10_years(
+    monkeypatch: pytest.MonkeyPatch, year: int, queries: int, last: tuple[int, int]
+) -> None:
+    # About 25 a day from one address, so about two runs a day (README, D063).
+    monkeypatch.setattr(macro, "exchange_today", lambda: date(year, 12, 31))
+    years = macro._bls_years()
+    assert len(years) == queries
+    assert years[0] == (1947, 1956)
+    assert years[-1] == last
 
 
 @pytest.mark.network

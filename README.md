@@ -66,7 +66,7 @@ Needs [uv](https://docs.astral.sh/uv/) and Node 22.12 or later. The API and the 
 
 ```bash
 uv sync
-uv run python -m backtest_lab.data.update            # prices and macro data into data/, not committed
+uv run python -m backtest_lab.data.update            # prices and macro data into data/, not committed; twice a day at most, as BLS answers about 25 queries a day from one address and a run asks 8 (9 from 2027)
 uv run uvicorn backtest_lab.api.main:app --host 127.0.0.1
 cd web && npm ci && npm run dev                      # http://localhost:5173
 ```

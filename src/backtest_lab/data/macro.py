@@ -187,6 +187,16 @@ def _get(url: str, series_id: str, data: bytes | None = None) -> str:
     return body.decode("utf-8")
 
 
+def _bls_years() -> list[tuple[int, int]]:
+    """The first and last year of each BLS query: 10 years at a time from 1947 to the
+    current year, so 8 queries in 2026 and 9 from 2027."""
+    last = exchange_today().year
+    return [
+        (start, min(start + BLS_YEARS - 1, last))
+        for start in range(BLS_FIRST_YEAR, last + 1, BLS_YEARS)
+    ]
+
+
 @functools.cache
 def _bls(start: int, end: int) -> dict[str, list[dict[str, Any]]]:
     """The rows of every BLS series from year `start` to `end` in one query, which the
@@ -197,7 +207,12 @@ def _bls(start: int, end: int) -> dict[str, list[dict[str, Any]]]:
     if reply["status"] != "REQUEST_SUCCEEDED":
         message = " ".join(reply["message"])
         if "daily threshold" in message:
-            raise FetchError("BLS", f"api.bls.gov answered its daily limit: {message}")
+            raise FetchError(
+                "BLS",
+                "api.bls.gov allows about 25 queries a day from one address and this address"
+                f" has used them; this run needs {len(_bls_years())}, one for each 10 years"
+                f" since {BLS_FIRST_YEAR}. Run the update again the next day",
+            )
         raise ValueError(f"api.bls.gov answered {reply['status']}: {message}")
     return {s["seriesID"]: s["data"] for s in reply["Results"]["series"]}
 
@@ -209,10 +224,9 @@ def download(series_id: str, sleep: Callable[[float], None] = time.sleep) -> pd.
         return with_retries(
             lambda: parse_h15(_get(url, series_id), series_id), series_id, sleep=sleep
         )
-    last = exchange_today().year
     rows: list[dict[str, Any]] = []
-    for start in range(BLS_FIRST_YEAR, last + 1, BLS_YEARS):
-        query = partial(_bls, start, min(start + BLS_YEARS - 1, last))
+    for start, end in _bls_years():
+        query = partial(_bls, start, end)
         try:
             rows += with_retries(query, series_id, sleep=sleep)[BLS[series_id]]
         except FetchError as exc:

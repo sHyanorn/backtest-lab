@@ -6,6 +6,10 @@ Usage: python -m backtest_lab.data.update [--data-dir data] [--full]
 With --csv, each file's prices are stored under the ticker its name gives (XYZ.csv is
 XYZ) and checked instead of fetching (D050). Exits non-zero if any fetch failed, a CSV
 file was refused or any quality check found an error.
+
+CPIAUCSL and UNRATE come from the BLS API, which answers about 25 queries a day from one
+address. A run asks it 8 (9 from 2027), so one address can run the update twice a day,
+fewer times if others share the address.
 """
 
 import argparse
@@ -98,7 +102,8 @@ def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    paragraphs = (__doc__ or "").strip().split("\n\n")
+    parser = argparse.ArgumentParser(description=paragraphs[0], epilog=paragraphs[-1])
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--full", action="store_true", help="ignore the cache")
     parser.add_argument(
