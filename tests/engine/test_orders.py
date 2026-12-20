@@ -394,3 +394,88 @@ def _lines_run(days: int) -> int:
 def test_days_no_order_acts_on_take_the_vectorized_path() -> None:
     # The engine steps through the day the order acts on and the next, whatever the length.
     assert _lines_run(3000) == _lines_run(300)
+
+
+def _random_case(seed: int) -> tuple[pd.DataFrame, Prices, Costs, float, Orders]:
+    """A market with signed zero weights, late listings and delistings, missing opens,
+    limits and stops that often fail to fill, and costs and moves that can ruin it."""
+    rng = np.random.default_rng(seed)
+    n, k = int(rng.integers(3, 120)), int(rng.integers(1, 4))
+    dates = pd.bdate_range("2000-01-03", periods=n).as_unit("us")
+    vol = float(rng.choice([0.01, 0.05, 0.3]))
+    close = 100 * np.exp(np.cumsum(rng.normal(0.0, vol, (n, k)), axis=0))
+    open_ = np.roll(close, 1, axis=0) * np.exp(rng.normal(0.0, vol / 2, (n, k)))
+    open_[0] = close[0]
+    lev = float(rng.choice([1.0, 2.0]))
+    w = np.zeros((n, k))
+    for t in range(0, n, 10):
+        row = rng.choice([0.0, -0.0, 1.0, -1.0, 0.5, -0.5], k)
+        w[t : t + 10] = row * min(1.0, lev / max(np.abs(row).sum(), 1e-9))
+    for j in range(k):
+        if rng.random() < 0.3:  # listed late
+            m = int(rng.integers(0, n))
+            close[:m, j] = open_[:m, j] = np.nan
+            w[:m, j] = rng.choice([0.0, -0.0])
+        if rng.random() < 0.3:  # delisted, its last close sometimes 0
+            m = int(rng.integers(1, n))
+            close[m - 1, j] *= rng.choice([1.0, 0.0])
+            close[m:, j] = open_[m:, j] = np.nan
+            w[m - 1 :, j] = rng.choice([0.0, -0.0])
+    high = np.fmax(open_, close) * 1.01
+    low = np.fmin(open_, close) * 0.99
+
+    def frame(x: np.ndarray) -> pd.DataFrame:
+        return pd.DataFrame(x, index=dates, columns=[f"T{j}" for j in range(k)])
+
+    def prices_at(scale: float) -> pd.DataFrame:
+        x = close * (1 + rng.normal(scale, 0.02, (n, k)))
+        x[rng.random((n, k)) > 0.4] = np.nan
+        return frame(x)
+
+    prices = Prices(open=frame(open_), close=frame(close), high=frame(high), low=frame(low))
+    costs = Costs(fee_bps=float(rng.choice([1.0, 5000.0])), borrow_bps=25.0)
+    return frame(w), prices, costs, lev, Orders(limit=prices_at(-0.01), stop=prices_at(0.01))
+
+
+def _bits(weights: pd.DataFrame, prices: Prices, costs: Costs, lev: float, orders: Orders) -> Any:
+    try:
+        result = run(weights, prices, costs, max_leverage=lev, orders=orders)
+    except (ValueError, ZeroDivisionError) as exc:  # a position held over a close of 0
+        return f"{type(exc).__name__}: {exc}"
+    fields = ("returns", "gross_returns", "turnover", "costs", "borrow", "weights")
+    return [getattr(result, f).to_numpy().tobytes() for f in fields], result.start
+
+
+def _signed_zero_case() -> tuple[pd.DataFrame, Prices, Costs, float, Orders]:
+    """A short, then a buy limit that does not fill on the day A closes at 0, after which
+    A has no prices: the market day there has a factor below 0."""
+    dates = pd.bdate_range("2024-01-02", periods=6).as_unit("us")
+
+    def a(*x: float) -> pd.DataFrame:
+        return pd.DataFrame({"A": x}, index=dates)
+
+    prices = Prices(
+        open=a(100, 100, 100, 100, NAN, NAN),
+        close=a(100, 100, 100, 0.0, NAN, NAN),
+        high=a(101, 101, 101, 101, NAN, NAN),
+        low=a(99, 99, 99, 50, NAN, NAN),
+    )
+    weights = a(-1, -1, 1.0000000000000002, 0, 0, 0)
+    return weights, prices, ZERO, 1.0, Orders(limit=a(NAN, NAN, 1, NAN, NAN, NAN))
+
+
+def test_market_days_give_the_bits_of_stepping_through_every_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cases = [_signed_zero_case()] + [_random_case(seed) for seed in range(400)]
+    fast = [_bits(*case) for case in cases]
+    market_days = backtest._market_days
+
+    def every_day_stepped(*args: Any) -> tuple[np.ndarray, ...]:
+        *values, other = market_days(*args)
+        other[1:] = True
+        return (*values, other)
+
+    monkeypatch.setattr(backtest, "_market_days", every_day_stepped)
+    for i, (case, bits) in enumerate(zip(cases, fast, strict=True)):
+        assert _bits(*case) == bits, f"case {i}"

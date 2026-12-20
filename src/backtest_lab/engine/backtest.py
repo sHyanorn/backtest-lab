@@ -446,6 +446,8 @@ def _run_orders(
     )
     f_on[0], borrow[0], turnover[0], cost[0], f_id[0] = 1.0, 0.0, 0.0, 0.0, 1.0
     held[0] = 0.0
+    # A market day's weights carry the sign of a zero only through a factor above 0.
+    grows = (f_id > 0).tolist()
     stops = np.flatnonzero(other).tolist()
     fee_rate, nights = borrow_rate.tolist(), night.tolist()
     tickers = range(k)
@@ -538,7 +540,7 @@ def _run_orders(
                 cost[t + 1 :], f_id[t + 1 :], held[t + 1 :] = 0.0, 1.0, 0.0
                 return f_on, cost, f_id, turnover, borrow, held
             d, t = stepped, t + 1
-            if t < n and np.array(d).tobytes() == market_d[t].tobytes():
+            if t < n and grows[t - 1] and np.array(d).tobytes() == market_d[t].tobytes():
                 break
     return f_on, cost, f_id, turnover, borrow, held
 

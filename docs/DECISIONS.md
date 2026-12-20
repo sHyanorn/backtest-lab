@@ -432,8 +432,8 @@
 ## D061 Orders step only through the days they act on
 - Date: 2026-12-19
 - With orders, the engine stepped through every day in Python (D057), so a 500-setting grid of `AboveAverage` with its entry limit on 34 years of bars took 6.5 to 11 times as long as without orders
-- A market day, one whose targets all fill at the open, ends at weights that depend only on its targets and prices, so after a market day the next one is known without stepping. The engine now computes every day as a market day with numpy, adding over the tickers in the order the step adds them, and steps only through the days on which an order acts or a step would refuse or end, and through each day after those until the weights match the market day's again
-- Results are the same bits as before on that grid and on 10,000 random markets with longs, shorts, leverage, late listings, missing opens, highs and lows, cash rates, borrow fees and ruin; the grid with orders takes 1.0 to 2.4 times as long as without
+- A market day, one whose targets all fill at the open, ends at weights that depend only on its targets and prices, except that a zero weight keeps its sign only through a factor above 0, so after a market day the next one is known without stepping. The engine now computes every day as a market day with numpy, adding over the tickers in the order the step adds them, and steps only through the days on which an order acts or a step would refuse or end, and through each day after those until the weights match the market day's again after a market factor above 0
+- A test compares every field's bits with those of stepping through every day, on 400 seeded random markets and one whose zero weight would otherwise change sign. Results are the same bits as before on that grid and on 10,000 random markets with longs, shorts, leverage, late listings, missing opens, highs and lows, cash rates, borrow fees and ruin; the grid with orders takes 1.0 to 2.4 times as long as without
 
 ## D062 The daily rates from the Federal Reserve Board's H.15 download
 - Date: 2026-12-19
