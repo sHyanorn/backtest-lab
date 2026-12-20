@@ -4,9 +4,9 @@ Usage: python -m backtest_lab.data.update [--data-dir data] [--full]
        python -m backtest_lab.data.update [--data-dir data] --csv FILE [FILE ...]
 
 With --csv, each file's prices are stored under the ticker its name gives (XYZ.csv is
-XYZ) and checked instead of fetching, and every warning is printed with the errors
-(D050). Exits non-zero if any fetch failed, a CSV file was refused or any quality check
-found an error.
+XYZ) and checked instead of fetching, and every warning is printed with the errors; if
+any file has an error, none is stored (D050). Exits non-zero if any fetch failed, a CSV
+file was refused or any quality check found an error.
 
 CPIAUCSL and UNRATE come from the BLS API, which answers about 25 queries a day from one
 address. A run asks it 8 (9 from 2027), so one address can run the update twice a day,
@@ -95,11 +95,13 @@ def run(
 
 
 def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
-    """Store the prices of each CSV file once all of them are read, then check them."""
+    """Read and check the prices of every CSV file, then store them if none has an error."""
     frames = {path.stem: prices.read_csv(path) for path in files}
-    for ticker, df in frames.items():
-        prices.save(df, raw_dir(data_dir), ticker)
-    return build_report(check_prices(frames), {})
+    report = build_report(check_prices(frames), {})
+    if report["ok"]:
+        for ticker, df in frames.items():
+            prices.save(df, raw_dir(data_dir), ticker)
+    return report
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -115,16 +117,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.csv:
         try:
             report = import_csv(args.data_dir, args.csv)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             print(exc, file=sys.stderr)
             return 1
     else:
         report = run(args.data_dir, full=args.full)
-    path = args.data_dir / "reports" / "quality.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
-
-    print(f"errors: {report['errors']}, warnings: {report['warnings']}, report: {path}")
+    counts = f"errors: {report['errors']}, warnings: {report['warnings']}"
+    if args.csv and not report["ok"]:
+        print(f"{counts}, nothing stored")
+    else:
+        path = args.data_dir / "reports" / "quality.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+        print(f"{counts}, report: {path}")
     # An import prints its warnings too, such as the jump of a split its prices ignore.
     for issue in report["issues"]:
         if issue["severity"] == "error" or args.csv:

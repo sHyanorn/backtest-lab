@@ -97,6 +97,7 @@ def _bars(prices: Prices) -> pd.DataFrame:
 
 
 def _import(tmp_path: Path, name: str, text: str) -> int:
+    tmp_path.mkdir(exist_ok=True)
     (tmp_path / name).write_text(text, encoding="utf-8", newline="")
     return update.main(["--data-dir", str(tmp_path / "data"), "--csv", str(tmp_path / name)])
 
@@ -136,6 +137,8 @@ GOOD = "date,open,high,low,close\n2024-01-02,10,11,9,10.5\n2024-01-03,10.5,11,10
         (GOOD + "2024-01-03,10.8,11,10,10.9\n", "row 4: expected a date after 2024-01-03"),
         (GOOD + "2024-01-04,10.8,11,,10.9\n", "row 4: expected a number for low, got ''"),
         (GOOD + "\n2024-01-04,10.8,11,10\n", "row 5: expected 5 fields, got 4"),
+        (GOOD + "2024-01-04,10.8,11,nan,10.9\n", "row 4: expected a number for low, got 'nan'"),
+        (GOOD + "2024-01-04,10.8,11,10,inf\n", "row 4: expected a number for close, got 'inf'"),
     ],
 )
 def test_a_csv_that_breaks_the_format_is_refused(
@@ -155,12 +158,54 @@ def test_csv_prices_pass_the_quality_checks(
     assert report["ok"] is True
     capsys.readouterr()
     high_below_close = GOOD + "2024-01-04,10.8,11,10,11.5\n"
-    assert _import(tmp_path, "XYZ.csv", high_below_close) == 1
-    report = json.loads((tmp_path / "data" / "reports" / "quality.json").read_text("utf-8"))
-    assert [(i["check"], i["symbol"], i["date"]) for i in report["issues"]] == [
-        ("ohlc", "XYZ", "2024-01-04")
+    assert _import(tmp_path / "new", "XYZ.csv", high_below_close) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "errors: 1, warnings: 0, nothing stored",
+        "ERROR ohlc XYZ 2024-01-04: open/close outside low-high",
     ]
-    assert "ERROR ohlc XYZ 2024-01-04: open/close outside low-high\n" in capsys.readouterr().out
+    assert not (tmp_path / "new" / "data").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        GOOD + "2024-01-04,10.8,11,0,10.9\n",
+        "date,open,high,low,close\n",
+    ],
+    ids=["zero_price", "header_only"],
+)
+def test_a_csv_that_fails_a_check_is_not_stored(tmp_path: Path, text: str) -> None:
+    assert _import(tmp_path, "XYZ.csv", text) == 1
+    assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize(
+    "bad", [GOOD + "2024-01-04,10.8,11,0,10.9\n", GOOD + "2024-01-04\n"], ids=["check", "format"]
+)
+def test_an_import_with_a_bad_file_stores_none(tmp_path: Path, bad: str) -> None:
+    (tmp_path / "ABC.csv").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "XYZ.csv").write_text(bad, encoding="utf-8")
+    files = [str(tmp_path / "ABC.csv"), str(tmp_path / "XYZ.csv")]
+    assert update.main(["--data-dir", str(tmp_path / "data"), "--csv", *files]) == 1
+    assert not (tmp_path / "data").exists()
+
+
+def test_a_missing_csv_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "XYZ.csv"
+    assert update.main(["--data-dir", str(tmp_path / "data"), "--csv", str(path)]) == 1
+    assert str(path) in capsys.readouterr().err
+    assert not (tmp_path / "data").exists()
+
+
+def test_a_csv_with_a_byte_order_mark_is_read_as_without(tmp_path: Path) -> None:
+    (tmp_path / "ABC.csv").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "XYZ.csv").write_text(GOOD, encoding="utf-8-sig")
+    assert (tmp_path / "XYZ.csv").read_bytes().startswith(b"\xef\xbb\xbf")
+    files = [str(tmp_path / "ABC.csv"), str(tmp_path / "XYZ.csv")]
+    assert update.main(["--data-dir", str(tmp_path / "data"), "--csv", *files]) == 0
+    stored = load_prices(connect(raw_dir(tmp_path / "data")), ["ABC", "XYZ"])
+    pd.testing.assert_series_equal(stored.close["ABC"], stored.close["XYZ"], check_names=False)
+    pd.testing.assert_series_equal(stored.open["ABC"], stored.open["XYZ"], check_names=False)
 
 
 def test_a_csv_import_prints_its_warnings(

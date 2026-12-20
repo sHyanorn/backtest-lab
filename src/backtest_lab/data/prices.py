@@ -1,6 +1,7 @@
 """Daily prices from Yahoo Finance (D006) or a CSV file (D050) in a Parquet cache."""
 
 import csv
+import math
 from collections.abc import Callable
 from datetime import date, datetime
 from enum import StrEnum
@@ -106,9 +107,12 @@ def read_csv(path: Path) -> pd.DataFrame:
         numbers = []
         for name, value in fields.items():
             try:
-                numbers.append(float(value))
+                number = float(value)
             except ValueError:
+                number = math.nan  # refused below, as are "nan" and "inf"
+            if not math.isfinite(number):
                 refuse(row_number, f"a number for {name}, got {value!r}")
+            numbers.append(number)
         values.append(numbers)
     df = pd.DataFrame(values, columns=[c for c in header if c != "date"], dtype="float64")
     df.index = pd.DatetimeIndex(dates, name="date").as_unit("us")
