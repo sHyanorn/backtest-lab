@@ -1,8 +1,7 @@
 """The pre-registered demo (D021): run each search on the local data cache and write
 its credibility report.
 
-Usage: python -m backtest_lab.validation.demo [--data-dir data] [--out results/demo]
-       [--processes N]
+Usage: python -m backtest_lab.validation.demo [--data-dir data] --out DIR [--processes N]
 """
 
 import argparse
@@ -83,7 +82,8 @@ def load_sample(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
-    parser.add_argument("--out", type=Path, default=Path("results/demo"))
+    # The registered results in results/demo are not regenerated (D032).
+    parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--processes", type=int, default=None)
     args = parser.parse_args(argv)
 

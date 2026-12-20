@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from backtest_lab.data.store import write_parquet_atomic
-from backtest_lab.validation.demo import COSTS, END, SEARCHES, SETTINGS, START, load_sample
+from backtest_lab.validation.demo import COSTS, END, SEARCHES, SETTINGS, START, load_sample, main
 from tests.factories import price_frame
 
 
@@ -62,3 +62,16 @@ def test_load_sample_needs_the_whole_sample(tmp_path: Path) -> None:
     df = _store(tmp_path, n=40, start="2024-01-02")
     with pytest.raises(ValueError, match="does not cover"):
         load_sample(tmp_path, "SPY", df.index[0] - pd.Timedelta(days=1), df.index[-1])
+
+
+def test_a_rerun_needs_its_own_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The registered results are never written over (D032).
+    monkeypatch.chdir(tmp_path)
+    registered = tmp_path / "results" / "demo" / "ma_crossover.json"
+    registered.parent.mkdir(parents=True)
+    registered.write_text("{}\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as info:
+        main([])
+    assert info.value.code == 2
+    assert [p.name for p in registered.parent.iterdir()] == ["ma_crossover.json"]
+    assert registered.read_text(encoding="utf-8") == "{}\n"
