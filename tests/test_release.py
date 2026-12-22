@@ -36,7 +36,7 @@ def test_the_release_notes_of_the_current_version_are_not_empty(tmp_path: Path) 
     step = workflow.split(NOTES_STEP)[1].split("run: |\n")[1]
     script = textwrap.dedent(step.split("\n      - ")[0])
     env = os.environ | {
-        "GITHUB_REF_NAME": f"v{version}",
+        "TAG": f"v{version}",
         "RUNNER_TEMP": str(tmp_path),
     }
     done = subprocess.run(

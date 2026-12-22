@@ -18,6 +18,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 - Stop-loss and take-profit: `Orders(stop_loss=..., take_profit=...)` exits a position at a distance from its entry price, at the open when the open is through it, after which the ticker stays flat until its target is zero or on the other side (D065)
 - `Result.trades`, a table with a row per trade: ticker, direction, entry and exit date and price, days held, return and profit after costs, and why it ended, with the trades that open and close on one day; `Result.at_close` has the weights at each close (D067)
 - A CSV import takes the files yfinance's `Ticker.history()` writes and files with an `Adj Close` column as they are, adjusting the prices by it: names in any case, dates with a time of 00:00 and a zone. `yf.download`'s header over two rows, a time other than 00:00, and prices that move by a split's ratio on its day are refused with a message that says what to change (D050)
+- The release workflow also starts by hand on GitHub's Actions page: on main it releases the version of this file's newest section and makes its tag, once CI is green on that commit; on another branch it checks and builds the same and publishes nothing (D068)
 
 ### Fixed
 
