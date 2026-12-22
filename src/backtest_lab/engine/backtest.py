@@ -6,6 +6,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -250,6 +251,7 @@ def run(
     *,
     max_leverage: float = 1.0,
     orders: Orders | None = None,
+    takeover: Mapping[pd.Timestamp, Result] | None = None,
 ) -> Result:
     """Backtest target weights decided at each close and filled at the next open.
 
@@ -270,17 +272,29 @@ def run(
     With `orders`, a target trades at the price where its order fills inside the next bar,
     or not at all (D057), and a position exits at its stop-loss or take-profit (D065). With
     orders, the days an empty row holds shares are stepped one by one, so 20 tickers
-    rebalanced monthly take about 5 times as long as with daily targets (D066).
+    rebalanced monthly over 8,500 days take about 0.5 s with a stop-loss, where they take
+    0.03 s without orders (D066).
+
+    At the open after each close in `takeover`, the run trades to the weights the result
+    given there has at that close, whatever the row, its limit and its stop say, and goes on
+    with that result's entry prices and with the tickers a level keeps flat in it. These
+    weights may exceed `max_leverage`. Walk-forward analysis uses it (D066).
     """
     check_frames(weights, orders, prices)
     empty = weights.isna().to_numpy()
     valid = ~empty.any(axis=1)
+    taken = {cast(int, weights.index.get_loc(t)): own for t, own in (takeover or {}).items()}
+    valid[list(taken)] = True
     holds = empty.all(axis=1) & np.logical_or.accumulate(valid)
+    holds[list(taken)] = False
     keeps = np.append(False, holds[:-1])  # days that keep their shares, from the row before
     tickers = prices.close.columns
     w_all = weights.reindex(columns=tickers).fillna(0.0).to_numpy(dtype=np.float64, copy=True)
     w_all[~valid] = 0.0
-    if (np.abs(w_all).sum(axis=1) > max_leverage + LEVERAGE_TOL).any():
+    for row, own in taken.items():
+        w_all[row] = own.at_close.loc[weights.index[row]].to_numpy()
+    capped = np.delete(w_all, list(taken), axis=0) if taken else w_all
+    if (np.abs(capped).sum(axis=1) > max_leverage + LEVERAGE_TOL).any():
         raise ValueError(f"gross exposure above {max_leverage}")
 
     # Only tickers that are ever held affect the result.
@@ -294,7 +308,10 @@ def run(
     night = np.zeros(n)
     night[1:] = np.broadcast_to(np.asarray(prices.cash_rate, dtype=np.float64), n)[:-1]
     if orders is not None:
-        at = _fill_prices(orders, prices, valid, active)
+        ordered = valid.copy()
+        ordered[list(taken)] = False
+        at = _fill_prices(orders, prices, ordered, active)
+        states = {row + 1: _state(own, row, len(tickers), active) for row, own in taken.items()}
         levels = _levels(orders, prices, valid | holds, active)
         fills, turnover, borrow, held = _run_orders(
             w,
@@ -303,6 +320,7 @@ def run(
             c,
             at,
             levels,
+            states,
             night,
             borrow_rate,
             costs.rate,
@@ -347,6 +365,7 @@ def run(
         open_exit=no_exit,
         bar_exit=no_exit,
         level=np.zeros((n, k)),
+        locked=no_exit,
         overnight=f_on,
         cost=costs.rate * turnover,
         intraday=f_id,
@@ -383,6 +402,17 @@ def _drift(
         value = (cash + at_open.sum(axis=1))[:, None]
         weights = np.where((shares != 0) & ~(value <= 0), at_open / value, 0.0)
     return np.where(keeps[:, None], weights, held)
+
+
+def _state(
+    result: Result, row: int, n_tickers: int, active: np.ndarray
+) -> tuple[list[float], list[float]]:
+    """The entry prices at the close of `row` and the sides on which a level keeps a ticker
+    flat after it, for the tickers in `active`."""
+    entry, locked = np.full(n_tickers, np.nan), np.zeros(n_tickers)
+    entry[result.fills.columns] = result.fills.entry_prices()[row]
+    locked[result.fills.columns] = result.fills.locked[row]
+    return entry[active].tolist(), locked[active].tolist()
 
 
 def _result(
@@ -585,6 +615,7 @@ def _run_orders(
     c: np.ndarray,
     at: tuple[np.ndarray, np.ndarray, np.ndarray],
     levels: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
+    states: Mapping[int, tuple[list[float], list[float]]],
     night: np.ndarray,
     borrow_rate: np.ndarray,
     rate: float,
@@ -602,7 +633,9 @@ def _run_orders(
     its shares, so a day whose fills would take gross exposure above `max_leverage` beside
     such a position is refused; on a day in `keeps` every position keeps its shares. With
     `levels`, a position held from the open is sold at its stop-loss or take-profit as
-    `Orders` says, paying fees and slippage from the value after the open's trades.
+    `Orders` says, paying fees and slippage from the value after the open's trades. A day in
+    `states` trades at its open to targets that go on from the entry prices and the tickers
+    kept flat given there.
     Runs of market days that follow a market day take their values from `_market_days`;
     the others are stepped in plain floats, since numpy's overhead on a few tickers
     dominates a day.
@@ -622,6 +655,7 @@ def _run_orders(
         open_exit=np.zeros((n, k), dtype=np.int8),
         bar_exit=np.zeros((n, k), dtype=np.int8),
         level=np.zeros((n, k)),
+        locked=np.zeros((n, k), dtype=np.int8),
         overnight=f_on,
         cost=cost,
         intraday=f_id,
@@ -630,6 +664,7 @@ def _run_orders(
         rate=rate,
         columns=active,
     )
+    other[list(states)] = True
     # A market day's weights carry the sign of a zero only through a factor above 0.
     grows = (f_id > 0).tolist()
     stops = np.flatnonzero(other).tolist()
@@ -676,11 +711,19 @@ def _run_orders(
             return None
         a, fill, gain, traded = [0.0] * k, [math.nan] * k, [1.0] * k, 0.0
         goals, sold, opened = target.copy(), [math.nan] * k, [False] * k
+        taken = t in states
+        if taken:
+            entry[:], out[:] = states[t]
         for j in tickers:
             a[j] = d[j] * (1 + on[j]) / f
             goal, base = target[j], d[j]
             if levels is not None:
-                if base != 0:
+                if taken:
+                    lower, upper = bounds(t, j, goal, entry[j])
+                    if goal != 0 and (op[j] <= lower or op[j] >= upper):
+                        # The open is through a level, where the run taken over sells.
+                        out[j], goal, entry[j] = math.copysign(1.0, goal), 0.0, math.nan
+                elif base != 0:
                     # A level the open is through sells the position there, unless the
                     # target's own trade sells it at the open, as on a market day.
                     lower, upper = bounds(t, j, base, entry[j])
@@ -694,7 +737,7 @@ def _run_orders(
                 if out[j] != 0:
                     if goal * out[j] > 0:
                         goal = 0.0
-                    elif not keeps[t]:
+                    elif not keeps[t] and not taken:
                         out[j] = 0.0
                 goals[j] = goal
             side = goal - base
@@ -713,7 +756,7 @@ def _run_orders(
                 at_open = fill[j] == op[j]
                 position = goal if at_open else a[j]
                 same = (base > 0 and goal > 0) or (base < 0 and goal < 0)
-                price = entry[j] if same or not at_open else op[j]
+                price = entry[j] if same or taken or not at_open else op[j]
                 lower, upper = bounds(t, j, position, price)
                 if position != 0 and (lower == lower or upper == upper):
                     high, low = levels[2][t, j], levels[3][t, j]
@@ -727,7 +770,7 @@ def _run_orders(
                         fills.bar_exit[t, j] = STOP if loses else TARGET
                     if sold[j] == sold[j] and not at_open:
                         fill[j] = math.nan  # the order inside the bar comes after the level
-                opened[j] = fill[j] == fill[j] and goal != 0 and not same
+                opened[j] = fill[j] == fill[j] and goal != 0 and not same and not taken
             if fill[j] == fill[j]:  # filled
                 if a[j] != 0:
                     gain[j] = fill[j] / op[j]
@@ -752,7 +795,7 @@ def _run_orders(
             moved += a[j] * (gain[j] - 1)
         held[t] = fills.position[t] = now
         fills.fill[t] = fill
-        if after > max(max_leverage, before) + LEVERAGE_TOL:
+        if after > max(max_leverage, before) + LEVERAGE_TOL and not taken:
             raise ValueError(
                 f"gross exposure above {max_leverage} on {prices.close.index[t]:%Y-%m-%d}, "
                 "where an order that did not fill kept a position beside the targets that did"
@@ -772,7 +815,7 @@ def _run_orders(
                     entry[j] = math.nan
                 elif opened[j]:
                     entry[j] = fill[j]
-            fills.paid[t] = x
+            fills.paid[t], fills.locked[t] = x, out
         if g - x <= 0:
             return None
         return [now[j] * (1 + r[j]) / (g - x) for j in tickers]

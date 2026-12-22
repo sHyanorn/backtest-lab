@@ -209,6 +209,114 @@ def test_holding_one_ticker_equals_repeating_its_target_of_one(seed: int) -> Non
     assert not np.allclose(plain.returns, repeated.returns)
 
 
+def _taken_over(bar: tuple[float, ...], loss: float = 0.1) -> Result:
+    """Long since an open at 119, then taking over after the third close from a run that is
+    long since an open at 150, both holding shares, before a day with `bar`."""
+    prices = _bars(
+        (119, 119, 119, 119), (119, 141, 118, 140), (150, 150, 139, 140), bar, (138, 139, 137, 138)
+    )
+    row = prices.close.index[2]
+    own = _run(prices, [0, 1, NAN, NAN, NAN], sl=loss, tp=9.0)
+    distance = _column([loss] * 5)
+    return run(
+        _column([1, NAN, NAN, 1, 1]),
+        prices,
+        ZERO,
+        orders=Orders(stop_loss=distance, limit=_column([NAN, NAN, 1e-6, NAN, NAN])),
+        takeover={row: own},
+    )
+
+
+@pytest.mark.parametrize(
+    ("bar", "price"),
+    [
+        ((140, 141, 130, 138), 135.0),  # 10% under the other run's entry at 150
+        ((133, 138, 131, 137), 133.0),  # opens through it, so nothing is bought back
+        ((140, 141, 136, 138), None),
+    ],
+)
+def test_a_run_that_takes_over_keeps_the_other_runs_entry_price(
+    bar: tuple[float, ...], price: float | None
+) -> None:
+    result = _taken_over(bar)
+    assert result.returns.iloc[2] == pytest.approx((price or bar[3]) / 140 - 1, rel=1e-12)
+    # After the exit the targets of 1 keep the ticker flat, as in the other run.
+    assert result.weights["A"].iloc[2:].tolist() == ([1.0, 1.0] if price is None else [0.0, 0.0])
+
+
+def test_a_run_that_takes_over_keeps_the_tickers_a_level_sold_flat() -> None:
+    # The other run's stop-loss at 135 was reached at the third bar's open of 119.
+    prices = _bars((150, 150, 150, 150), (150, 150, 140, 140), (119, 141, 118, 140), QUIET, QUIET)
+    own = _run(prices, [1, NAN, NAN, 1, 1], sl=0.1, tp=9.0)
+    assert own.weights["A"].tolist() == [1.0, 0.0, 0.0, 0.0]
+    result = run(
+        _column([NAN, 1, NAN, 1, 1]),
+        prices,
+        ZERO,
+        orders=Orders(stop_loss=_column([0.1] * 5)),
+        takeover={prices.close.index[2]: own},
+    )
+    assert result.weights["A"].tolist() == [0.0, 1.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_a_run_that_takes_over_goes_on_as_the_other_run(seed: int) -> None:
+    # Each open is the close before it and nothing is paid or earned overnight, so the
+    # weights taken over are the other run's shares and every later return is the other run's.
+    weights, prices, orders = level_case(seed)
+    weights = weights.abs() * [1.0, -1.0, 1.0, 1.0]  # sides that never re-arm a ticker
+    c = prices.close
+    o = c.shift(1).fillna(c)
+    assert prices.high is not None and prices.low is not None
+    prices = replace(
+        prices,
+        open=o,
+        high=prices.high.where(prices.high > o, o),
+        low=prices.low.where(prices.low < o, o),
+        cash_rate=0.0,
+    )
+    assert orders.stop_loss is not None and orders.take_profit is not None
+    orders = replace(orders, stop_loss=orders.stop_loss * 3, take_profit=orders.take_profit * 3)
+    rng = np.random.default_rng(seed)
+    empty = pd.Series(rng.random(len(c)) < 0.8, c.index)
+    before = weights.iloc[:, ::-1].set_axis(c.columns, axis=1).where(c.notna(), 0.0)
+    weights, before = weights.mask(empty, axis=0), before.mask(empty, axis=0)
+    own = run(weights, prices, ZERO, orders=orders, max_leverage=3.0)
+    states = 0
+    holds = own.at_close.reindex(c.index).abs().sum(axis=1) > 0
+    for row in rng.choice(np.flatnonzero(empty & holds)[20:], 8, replace=False):
+        joined = pd.concat([before.iloc[:row], weights.iloc[row:]])
+        taken = {c.index[row]: own}
+        result = run(joined, prices, ZERO, orders=orders, max_leverage=3.0, takeover=taken)
+        later = own.returns.iloc[row:]
+        np.testing.assert_allclose(result.returns.iloc[row:], later, rtol=0, atol=1e-12)
+        without = run(joined, prices, ZERO, orders=orders, max_leverage=3.0).returns
+        states += not np.allclose(without.iloc[row:], later)
+    assert states >= 3
+
+
+def test_only_the_row_that_takes_over_may_exceed_the_leverage_cap() -> None:
+    # The other run's short has doubled, so the row that takes it over is short 1.86 or so.
+    x = pd.DataFrame({"X": [100.0, 100, 100, 130, 130, 130], "Y": 100.0}, index=DATES[:6])
+    prices = Prices(open=x, close=x, high=x, low=x)
+    nan = x * NAN
+    short = nan.copy()
+    short.iloc[0] = [-1.0, 0.0]
+    own = run(short, prices, ZERO, orders=Orders())
+    gross = own.at_close.abs().sum(axis=1).iloc[3]
+    assert gross > 1.5
+    weights = nan.copy()
+    weights.iloc[0], weights.iloc[1] = [0.0, 1.0], [0.5, 0.5]
+    sells = nan.copy()
+    taken = {DATES[4]: own}
+    result = run(weights, prices, ZERO, orders=Orders(limit=sells), takeover=taken)
+    assert result.weights.iloc[4].tolist() == own.at_close.iloc[3].tolist()
+    sells.loc[DATES[1], "Y"] = 105.0  # not reached, so Y stays at 1 beside X at 0.5
+    for later in (None, taken):
+        with pytest.raises(ValueError, match=r"gross exposure above 1\.0 on 2024-01-04"):
+            run(weights, prices, ZERO, orders=Orders(limit=sells), takeover=later)
+
+
 def test_an_exit_leaves_the_other_tickers_at_their_targets() -> None:
     a = pd.DataFrame(
         [FLAT, ENTRY, (100, 101, 94, 96), QUIET],

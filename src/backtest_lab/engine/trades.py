@@ -32,6 +32,7 @@ class Fills:
     open_exit: Codes
     bar_exit: Codes
     level: Matrix
+    locked: Codes  # the side of a sold position after each day, while its ticker stays flat
     overnight: Matrix
     cost: Matrix
     intraday: Matrix
@@ -55,6 +56,13 @@ class Fills:
         end = np.where((self.position != 0) & (self.bar_exit == 0), end, 0.0)
         end[self.ruin() :] = 0.0
         return end
+
+    def entry_prices(self) -> Matrix:
+        """The price of the fill that opened each position held at a close, NaN for none."""
+        end, side = np.sign(self.at_close()), np.sign(self.position)
+        opens = (side != 0) & (side != _previous(end))
+        opened_at = pd.DataFrame(np.where(opens, self.fill, np.nan)).ffill().to_numpy()
+        return np.where(end != 0, opened_at, np.nan)
 
 
 def _previous(x: Matrix) -> Matrix:

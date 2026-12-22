@@ -114,7 +114,7 @@ $$
 with $s_k = e_k - L_{IS}$ for a rolling window and $s_k = 0$ for an anchored window. Windows stop when $OOS_k$ would run past $T$; the incomplete tail is dropped.
 
 1. On $IS_k$, select $\theta_k^* = \arg\max_\theta \widehat{SR}_{IS_k}(\theta)$ (ties: first in grid order). IS returns are the rows $IS_k$ of $X$, i.e. slices of each trial's full-sample backtest, so indicators are warmed up and no entry cost is charged at $s_k$.
-2. Build one position series by taking the positions of $\theta_k^*$ on $OOS_k$ for every $k$, and run it through the engine once. Indicators may use any prices before the OOS window (they are in the past), and parameter switches at window boundaries pay trading costs. A window that starts while $\theta_k^*$ holds shares between two rebalances (D066) starts from the weights $\theta_k^*$ has at the close before it, unless $\theta_{k-1}^* = \theta_k^*$, when it holds on.
+2. Build one position series by taking the positions of $\theta_k^*$ on $OOS_k$ for every $k$, and run it through the engine once. Indicators may use any prices before the OOS window (they are in the past), and parameter switches at window boundaries pay trading costs. A window that starts while $\theta_k^*$ holds shares between two rebalances (D066) takes over the positions $\theta_k^*$ has in its own backtest at the close before it, with their entry prices and the tickers a stop-loss or take-profit keeps flat, unless $\theta_{k-1}^* = \theta_k^*$, when it holds on.
 3. Compute Section 1 metrics on the resulting OOS return series.
 
 Walk-forward efficiency compares annualized rates of return, after Pardo (2008). Both sides use the arithmetic rate $A\,\bar r$, so compounding does not bias the ratio:
@@ -142,7 +142,7 @@ where $\bar r_{OOS}$ is the mean of the whole OOS series and $K$ the number of w
 - Window boundaries, $T = 10$, $L_{IS} = 4$, $L_{OOS} = 2$. Rolling: IS $[0,4), [2,6), [4,8)$ with OOS $[4,6), [6,8), [8,10)$. Anchored: IS $[0,4), [0,6), [0,8)$ with the same OOS windows.
 - Invariants: OOS windows are disjoint and contiguous, and no IS window overlaps its own OOS window.
 - No look-ahead: changing prices after the end of $OOS_k$ leaves $\theta_0^*, \dots, \theta_k^*$ and the OOS returns up to $OOS_k$ unchanged.
-- Windows that start between two monthly rebalances earn the returns of their own trial, and trade nothing when the trial stays the same.
+- Windows that start between two monthly rebalances earn the returns of their own trial, also after a stop-loss has sold one of its positions, and trade nothing when the trial stays the same.
 - Synthetic planted edge (fixed seed): a grid where one configuration has a positive drift and the rest are noise; walk-forward selects it in most windows and OOS Sharpe is positive.
 - Random signals (fixed seed): OOS annualized Sharpe of the OOS series is within two standard errors of zero, with $SE \approx \sqrt{A/n}$ for $n$ OOS days (Section 6, Eq. 8 at $SR = 0$).
 

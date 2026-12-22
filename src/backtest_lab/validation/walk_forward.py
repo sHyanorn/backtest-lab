@@ -108,8 +108,9 @@ def walk_forward(
     trading costs.
 
     A window whose first row is empty starts while its trial holds shares (D066). If the
-    window before traded another trial, it trades at its first open to the weights its own
-    trial has at the close before; if it traded the same one, it holds on.
+    window before traded another trial, it takes over at its first open the weights its own
+    trial has at the close before, with their entry prices and the tickers a level keeps
+    flat; if it traded the same one, it holds on.
     """
     x = trials.returns.to_numpy(dtype=np.float64)
     dates = trials.returns.index
@@ -138,7 +139,7 @@ def walk_forward(
     targets = pd.DataFrame(np.nan, index=price_dates, columns=columns)
     stitched = {name: targets.copy() for name in stated}
     targets.iloc[pos[bounds[-1][2] - 1] :] = 0.0  # flat after the last window
-    leverage = 1.0
+    takeover = {}
     for (_, e, end), i, before in zip(bounds, picks, [None, *picks[:-1]], strict=True):
         # The return of OOS day d comes from the target set at the previous close.
         rows = pos[e:end] - 1
@@ -150,20 +151,10 @@ def walk_forward(
             if given is not None:
                 values.iloc[rows] = given.reindex(columns=columns).iloc[rows].to_numpy()
         if i != before and empty.iloc[rows[0]]:
-            own = run(
-                weights[i], data.prices, trials.costs, orders=orders[i] if stated else None
-            ).at_close.loc[price_dates[rows[0]], columns]
-            targets.iloc[rows[0]] = own.to_numpy()
-            leverage = max(leverage, float(own.abs().sum()))  # its drift may exceed the cap
-            for name in {"limit", "stop"} & stitched.keys():  # the switch fills at the open
-                stitched[name].iloc[rows[0]] = np.nan
-    result = run(
-        targets,
-        data.prices,
-        trials.costs,
-        max_leverage=leverage,
-        orders=Orders(**stitched) if stated else None,
-    )
+            own = run(weights[i], data.prices, trials.costs, orders=orders[i] if stated else None)
+            takeover[price_dates[rows[0]]] = own
+    given_orders = Orders(**stitched) if stated else None
+    result = run(targets, data.prices, trials.costs, orders=given_orders, takeover=takeover)
     # Rows of the stitched OOS series, half-open
     oos_start, oos_stop = bounds[0][1], bounds[-1][2]
     oos = result.returns.loc[dates[oos_start:oos_stop]]
