@@ -54,6 +54,7 @@ files = ["src", "tests", "notebooks/run.py"]
 testpaths = ["tests"]
 addopts = "-m 'not network' --strict-markers"
 markers = ["network: needs internet access; deselected by default"]
+filterwarnings = ["ignore:these trials share at most:UserWarning"]
 
 [[tool.mypy.overrides]]
 module = ["yfinance"]

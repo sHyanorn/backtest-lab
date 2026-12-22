@@ -26,6 +26,7 @@ import pandas as pd
 from backtest_lab.engine.backtest import Costs
 from backtest_lab.strategies import (
     MarketData,
+    Strategy,
     StrategyRef,
     check_no_lookahead,
     run_strategy,
@@ -253,6 +254,19 @@ def _init_worker(data: MarketData, costs: Costs) -> None:
     threading.Thread(target=_exit_with_parent, daemon=True).start()
 
 
+def _warn_if_short(strategies: Sequence[Strategy], data: MarketData) -> None:
+    """Warn when these of a grid's strategies leave fewer days than a report needs."""
+    from backtest_lab.validation.report import Settings  # that module imports this one
+
+    full = [s.weights(data).notna().all(axis=1).to_numpy() for s in strategies]
+    days = len(data.prices.close) - 1 - max(int(np.argmax(f)) for f in full)
+    if days < Settings().min_days:
+        message = (
+            f"these trials share at most {days} days; a report needs at least {Settings().min_days}"
+        )
+        warnings.warn(message, stacklevel=3)
+
+
 class GridCancelled(Exception):
     """`cancel()` returned True before every trial had run."""
 
@@ -330,7 +344,8 @@ def run_grid(
     `strategy` is a registered name or a strategy class. Worker processes import the
     class from its module; one they cannot load, such as a class defined in a notebook,
     runs in this process with a warning (D049, D053). Before any trial runs, the first and
-    last settings must pass `check_no_lookahead` (D064).
+    last settings must pass `check_no_lookahead` (D064), and a warning says so when they
+    leave fewer days than a report needs.
 
     Each trial is a deterministic function of its parameters, and results are
     collected in grid order. `progress(done, total)` is called after each trial.
@@ -345,10 +360,12 @@ def run_grid(
     params = grid.params()
     for p in params:  # fail on an invalid combination before any work
         cls(**p)
-    for p in [params[0], params[-1]] if len(params) > 1 else params:
-        check_no_lookahead(cls(**p), data)
+    ends = [cls(**p) for p in ([params[0], params[-1]] if len(params) > 1 else params)]
+    for setting in ends:
+        check_no_lookahead(setting, data)
     if ledger is not None:
         ledger.check()
+    _warn_if_short(ends, data)
     workers = min(processes or process_cpu_count() or 1, len(params))
     jobs = [(strategy, p) for p in params]
 

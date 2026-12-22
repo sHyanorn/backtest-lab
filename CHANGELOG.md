@@ -7,6 +7,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 ### Changed
 
 - A row of weights that is NaN in every column, after the first full row, holds the shares, so weights set on month ends only trade once a month, where 0.1.0 and 0.2.0 went flat for every such row without a word. A row with some NaN and the rows before the first full one stay flat. A walk-forward window that starts between two rebalances starts from the weights its own setting holds (D066)
+- `run_grid` warns before it runs when its trials will share fewer days than the 1,512 a report needs, where `build_report` said so once every trial had run (D064)
 - An install of main reports version 0.3.0.dev0, where it reported 0.2.0 though it holds changes 0.2.0 lacks
 - Macro series come from the sources FRED republishes, which need no key: DGS3MO, DGS10 and DFF from the Federal Reserve Board's H.15 download, and CPIAUCSL and UNRATE from version 1 of the BLS API, with FRED's values and publication dates (D062, D063)
 - A backtest with orders steps day by day only through the days on which an order acts, with the same results, so a grid with orders takes 1.0 to 2.4 times as long as without, where it took 6.5 to 11 times (D061)

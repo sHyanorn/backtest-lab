@@ -7,12 +7,13 @@ import time
 import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from backtest_lab.engine.backtest import Costs, Orders, run
+from backtest_lab.engine.backtest import Costs, Orders, Prices, run
 from backtest_lab.strategies import MarketData, MovingAverageCrossover
 from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Trials, run_grid
 from backtest_lab.validation.sensitivity import neighbours
@@ -329,7 +330,39 @@ def test_a_strategy_the_workers_cannot_load_runs_in_this_process() -> None:
     assert done.stderr.count(f"UserWarning: {warning}\n") == 1
     # A class the workers can import runs in them, without the warning.
     with warnings.catch_warnings(action="error"):
-        run_grid(MovingAverageCrossover, GRID, synthetic_market(n=100), processes=2)
+        run_grid(MovingAverageCrossover, GRID, synthetic_market(n=1600), processes=2)
+
+
+@pytest.mark.parametrize(("listed", "days"), [(0, 1511), (261, 1250)])
+def test_a_grid_too_short_for_a_report_says_so_before_it_runs(
+    monkeypatch: pytest.MonkeyPatch, listed: int, days: int
+) -> None:
+    # The slowest average needs 39 closes and the first return one more, from the first
+    # price or from the day the ticker lists.
+    data = synthetic_market(n=1551)
+    if listed:
+        p = data.prices
+        priced = pd.Series(np.arange(1551) >= listed, p.close.index)
+        data = MarketData(
+            Prices(open=p.open.where(priced, axis=0), close=p.close.where(priced, axis=0))
+        )
+
+    def refuse(*args: Any) -> Any:
+        raise RuntimeError("a trial ran")
+
+    monkeypatch.setattr("backtest_lab.validation.search.backtest", refuse)
+    grid = Grid.of({"fast": [5], "slow": [20, 40]})
+    message = f"these trials share at most {days} days; a report needs at least 1512"
+    with pytest.warns(UserWarning, match=message), pytest.raises(RuntimeError, match="ran"):
+        run_grid("ma_crossover", grid, data, processes=1)
+
+
+def test_a_grid_long_enough_for_a_report_gives_no_warning() -> None:
+    with warnings.catch_warnings(action="error"):
+        trials = run_grid(
+            "ma_crossover", Grid.of({"slow": [40]}, {"fast": 5}), synthetic_market(n=1552)
+        )
+    assert len(trials.returns) == 1512
 
 
 def test_progress_reports_every_trial() -> None:
