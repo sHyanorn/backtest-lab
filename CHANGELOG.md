@@ -15,6 +15,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 - Limit and stop orders: a strategy's `orders` method returns `Orders(limit=..., stop=...)`, prices at which the targets of each close fill inside the next bar or leave the position as it is; a limit and a stop on one target are a bracket. Searches, walk-forward analysis, the post hoc analysis and the API's backtests use them, and `Prices` has `high` and `low` (D057)
 - Stop-loss and take-profit: `Orders(stop_loss=..., take_profit=...)` exits a position at a distance from its entry price, at the open when the open is through it, after which the ticker stays flat until its target is zero or on the other side (D065)
+- `Result.trades`, a table with a row per trade: ticker, direction, entry and exit date and price, days held, return and profit after costs, and why it ended, with the trades that open and close on one day; `Result.at_close` has the weights at each close (D067)
 - A CSV import takes the files yfinance's `Ticker.history()` writes and files with an `Adj Close` column as they are, adjusting the prices by it: names in any case, dates with a time and a zone. `yf.download`'s header over two rows is refused with a message that says how to write one (D050)
 
 ### Fixed

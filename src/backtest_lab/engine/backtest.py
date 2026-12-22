@@ -4,12 +4,14 @@ filled inside the next bar (D057)."""
 import bisect
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 import pandas as pd
 
 from backtest_lab.engine.metrics import ANNUALIZATION
+from backtest_lab.engine.trades import STOP, TARGET, Fills, trade_table
 
 LEVERAGE_TOL = 1e-9
 # A daily cash rate larger than this in size is a yearly or percent figure; the highest
@@ -170,6 +172,37 @@ class Result:
     borrow: pd.Series  # fraction of the previous close's value paid to borrow its shorts
     weights: pd.DataFrame  # positions held from each day's open or fill, 0 from the day of an exit
     start: pd.Timestamp | None  # first date whose return follows a valid signal
+    fills: Fills = field(repr=False)  # what the run traded each day
+
+    @cached_property
+    def trades(self) -> pd.DataFrame:
+        """One row per trade, by entry date (D067).
+
+        A trade runs from the fill that opens a position from zero or from the other side
+        to the fill that closes or turns it, so one opened and closed on one day is a row
+        though `weights` never shows it. A change of size in between is part of the trade.
+
+        `entry` and `exit` are the dates and `entry_price` and `exit_price` the adjusted
+        prices, before costs, of those two fills, and `days` the trading days between them.
+        `profit` is what the trade adds to a starting capital of 1, after fees, slippage and
+        the borrow fee and with every resize; `return` is that profit over the value bought,
+        or sold short, to open and to enlarge the position. `reason` is "signal" for a
+        target that closed or turned the position, at the open or through its limit or
+        stop order, "stop" or "target" for its stop-loss or take-profit distance, "end of
+        data" for a position still held at its last close, valued there without an exit's
+        costs, and "ruin" for the day the capital is gone.
+
+        The profits add up to the change of the equity curve less the interest on cash,
+        except after a ruin, where the curve stops at zero.
+        """
+        return trade_table(self.fills, self.weights.index, self.weights.columns)
+
+    @property
+    def at_close(self) -> pd.DataFrame:
+        """The weights at each day's close, after the day's move."""
+        out = np.zeros(self.weights.shape)
+        out[:, self.fills.columns] = self.fills.at_close()[1:]
+        return pd.DataFrame(out, index=self.weights.index, columns=self.weights.columns)
 
 
 def _borrow_rate(costs: Costs, tickers: pd.Index, short: np.ndarray) -> np.ndarray:
@@ -256,14 +289,14 @@ def run(
     night = np.zeros(n)
     night[1:] = np.broadcast_to(np.asarray(prices.cash_rate, dtype=np.float64), n)[:-1]
     if orders is not None:
-        fills = _fill_prices(orders, prices, valid, active)
+        at = _fill_prices(orders, prices, valid, active)
         levels = _levels(orders, prices, valid | holds, active)
-        f_on, cost, f_id, turnover, borrow, held, paid = _run_orders(
+        fills, turnover, borrow, held = _run_orders(
             w,
             keeps,
             o,
             c,
-            fills,
+            at,
             levels,
             night,
             borrow_rate,
@@ -272,7 +305,7 @@ def run(
             prices,
             active,
         )
-        return _result(f_on, cost, f_id, turnover, borrow, held, valid, prices, active, paid)
+        return _result(fills, turnover, borrow, held, valid, prices)
     # held[t]: weights traded at the open of day t (the target from close t-1)
     held = np.zeros((n, k))
     held[1:] = w[:-1]
@@ -299,8 +332,24 @@ def run(
         f_on = 1 + (drifted * r_on).sum(axis=1) + idle * night - borrow
         at_open = drifted * (1 + r_on) / f_on[:, None]
     turnover = np.where((f_on > 0) & ~keeps, np.abs(held - at_open).sum(axis=1), 0.0)
-    cost = costs.rate * turnover
-    return _result(f_on, cost, f_id, turnover, borrow, held, valid, prices, active)
+    no_exit = np.zeros((n, k), dtype=np.int8)
+    fills = Fills(
+        open=o,
+        close=c,
+        fill=np.where(keeps[:, None], np.nan, o),
+        position=held,
+        open_exit=no_exit,
+        bar_exit=no_exit,
+        level=np.zeros((n, k)),
+        overnight=f_on,
+        cost=costs.rate * turnover,
+        intraday=f_id,
+        paid=np.zeros(n),
+        borrow_rate=borrow_rate,
+        rate=costs.rate,
+        columns=active,
+    )
+    return _result(fills, turnover, borrow, held, valid, prices)
 
 
 def _drift(
@@ -330,39 +379,31 @@ def _drift(
 
 
 def _result(
-    f_on: np.ndarray,
-    cost: np.ndarray,
-    f_id: np.ndarray,
+    fills: Fills,
     turnover: np.ndarray,
     borrow: np.ndarray,
     held: np.ndarray,
     valid: np.ndarray,
     prices: Prices,
-    active: np.ndarray,
-    paid: np.ndarray | None = None,
 ) -> Result:
-    """The daily series from each day's overnight factor, cost and intraday factor, less
-    the costs `paid` inside the day as a fraction of the value after the open's trades."""
+    """The daily series from each day's factors and costs in `fills`."""
     tickers = prices.close.columns
+    f_on, cost, f_id, paid = fills.overnight, fills.cost, fills.intraday, fills.paid
     n = len(f_on)
-    exits = 0.0 if paid is None else paid
     # A day whose wealth reaches zero or below ends the backtest: -1, then flat.
-    ruin = (f_on <= 0) | (1 - cost <= 0) | (f_id - exits <= 0)
-    ruin[0] = False
+    day = fills.ruin()
     with np.errstate(invalid="ignore"):
-        net = f_on * (1 - cost) * (f_id - exits) - 1
+        net = f_on * (1 - cost) * (f_id - paid) - 1
         gross = f_on * f_id - 1
-    if paid is not None:
-        cost = cost + (1 - cost) * paid
-    if ruin.any():
-        day = int(np.argmax(ruin))
+    cost = cost + (1 - cost) * paid
+    if day < n:
         net[day], gross[day] = -1.0, max(min(gross[day], 0.0), -1.0)
         net[day + 1 :] = gross[day + 1 :] = 0.0
         turnover[day + 1 :] = cost[day + 1 :] = borrow[day + 1 :] = 0.0
         held[day + 1 :] = 0.0
 
     held_all = np.zeros((n, len(tickers)))
-    held_all[:, active] = held
+    held_all[:, fills.columns] = held
     index = prices.close.index
     valid_from = np.flatnonzero(valid[:-1])
     start = pd.Timestamp(index[valid_from[0] + 1]) if len(valid_from) else None
@@ -374,6 +415,7 @@ def _result(
         borrow=pd.Series(borrow[1:], index=index[1:], name="borrow"),
         weights=pd.DataFrame(held_all[1:], index=index[1:], columns=tickers),
         start=start,
+        fills=fills,
     )
 
 
@@ -534,7 +576,7 @@ def _run_orders(
     keeps: np.ndarray,
     o: np.ndarray,
     c: np.ndarray,
-    fills: tuple[np.ndarray, np.ndarray, np.ndarray],
+    at: tuple[np.ndarray, np.ndarray, np.ndarray],
     levels: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
     night: np.ndarray,
     borrow_rate: np.ndarray,
@@ -542,11 +584,10 @@ def _run_orders(
     max_leverage: float,
     prices: Prices,
     active: np.ndarray,
-) -> tuple[
-    np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
-]:
-    """The factors of `run`, a day at a time where an order or a level acts, since whether
-    a target fills depends on the weights its order starts from.
+) -> tuple[Fills, np.ndarray, np.ndarray, np.ndarray]:
+    """The fills, turnover, borrow fees and positions of `run`, a day at a time where an
+    order or a level acts, since whether a target fills depends on the weights its order
+    starts from.
 
     A position whose weight at the open was a and that fills at price p was worth
     a(p/o - 1) more at the fill than at the open; it then trades to its target of the
@@ -554,20 +595,34 @@ def _run_orders(
     its shares, so a day whose fills would take gross exposure above `max_leverage` beside
     such a position is refused; on a day in `keeps` every position keeps its shares. With
     `levels`, a position held from the open is sold at its stop-loss or take-profit as
-    `Orders` says, and the fees and slippage of that sale are returned as a fraction of the
-    value after the open's trades, or None without levels.
+    `Orders` says, paying fees and slippage from the value after the open's trades.
     Runs of market days that follow a market day take their values from `_market_days`;
     the others are stepped in plain floats, since numpy's overhead on a few tickers
     dominates a day.
     """
     n, k = c.shape
-    buy, sell, blind = fills
+    buy, sell, blind = at
     market_d, f_on, borrow, turnover, cost, f_id, held, market_entry, other = _market_days(
-        w, keeps, o, c, fills, levels, night, borrow_rate, rate, max_leverage, LEVERAGE_TOL
+        w, keeps, o, c, at, levels, night, borrow_rate, rate, max_leverage, LEVERAGE_TOL
     )
     f_on[0], borrow[0], turnover[0], cost[0], f_id[0] = 1.0, 0.0, 0.0, 0.0, 1.0
     held[0] = 0.0
-    paid = None if levels is None else np.zeros(n)
+    fills = Fills(
+        open=o,
+        close=c,
+        fill=o.copy(),  # a market day's fills
+        position=held.copy(),
+        open_exit=np.zeros((n, k), dtype=np.int8),
+        bar_exit=np.zeros((n, k), dtype=np.int8),
+        level=np.zeros((n, k)),
+        overnight=f_on,
+        cost=cost,
+        intraday=f_id,
+        paid=np.zeros(n),
+        borrow_rate=borrow_rate,
+        rate=rate,
+        columns=active,
+    )
     # A market day's weights carry the sign of a zero only through a factor above 0.
     grows = (f_id > 0).tolist()
     stops = np.flatnonzero(other).tolist()
@@ -626,6 +681,8 @@ def _run_orders(
                     if (op[j] <= lower or op[j] >= upper) and not sold_at_open:
                         traded += abs(a[j])
                         out[j] = 1.0 if base > 0 else -1.0
+                        stopped = op[j] <= lower if base > 0 else op[j] >= upper
+                        fills.open_exit[t, j] = STOP if stopped else TARGET
                         a[j], base, entry[j] = 0.0, 0.0, math.nan
                 if out[j] != 0:
                     if goal * out[j] > 0:
@@ -655,10 +712,12 @@ def _run_orders(
                     high, low = levels[2][t, j], levels[3][t, j]
                     if not (math.isfinite(high) and math.isfinite(low)):
                         raise missing(j, t, "stop-loss or take-profit", "high and low")
-                    if position > 0:
-                        sold[j] = lower if low <= lower else upper if high >= upper else math.nan
-                    else:
-                        sold[j] = upper if high >= upper else lower if low <= lower else math.nan
+                    loses, gains = low <= lower, high >= upper
+                    if position < 0:
+                        loses, gains, lower, upper = gains, loses, upper, lower
+                    if loses or gains:
+                        sold[j] = lower if loses else upper
+                        fills.bar_exit[t, j] = STOP if loses else TARGET
                     if sold[j] == sold[j] and not at_open:
                         fill[j] = math.nan  # the order inside the bar comes after the level
                 opened[j] = fill[j] == fill[j] and goal != 0 and not same
@@ -684,7 +743,8 @@ def _run_orders(
                     raise missing(j, t, "position", "intraday")
                 intraday += now[j] * r[j]
             moved += a[j] * (gain[j] - 1)
-        held[t] = now
+        held[t] = fills.position[t] = now
+        fills.fill[t] = fill
         if after > max(max_leverage, before) + LEVERAGE_TOL:
             raise ValueError(
                 f"gross exposure above {max_leverage} on {prices.close.index[t]:%Y-%m-%d}, "
@@ -692,9 +752,10 @@ def _run_orders(
             )
         f_id[t] = g = 1 + intraday + moved / (1 - kept)
         x = 0.0
-        if paid is not None:
+        if levels is not None:
             for j in tickers:
                 if sold[j] == sold[j] and now[j] != 0:
+                    fills.level[t, j] = sold[j]
                     sale = abs(now[j]) * sold[j] / op[j]
                     x += rate * sale
                     turnover[t] += (1 - kept) * sale
@@ -704,7 +765,7 @@ def _run_orders(
                     entry[j] = math.nan
                 elif opened[j]:
                     entry[j] = fill[j]
-            paid[t] = x
+            fills.paid[t] = x
         if g - x <= 0:
             return None
         return [now[j] * (1 + r[j]) / (g - x) for j in tickers]
@@ -735,13 +796,11 @@ def _run_orders(
             if stepped is None:
                 f_on[t + 1 :], borrow[t + 1 :], turnover[t + 1 :] = 1.0, 0.0, 0.0
                 cost[t + 1 :], f_id[t + 1 :], held[t + 1 :] = 0.0, 1.0, 0.0
-                if paid is not None:
-                    paid[t + 1 :] = 0.0
-                return f_on, cost, f_id, turnover, borrow, held, paid
+                return fills, turnover, borrow, held
             d, t = stepped, t + 1
             if t < n and grows[t - 1] and rejoins(t, d):
                 break
-    return f_on, cost, f_id, turnover, borrow, held, paid
+    return fills, turnover, borrow, held
 
 
 def _require_prices(

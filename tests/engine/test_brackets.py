@@ -291,6 +291,7 @@ def simulate(
     orders: Orders,
     cost_rate: float = 0.0,
     borrow_bps: float = 0.0,
+    trades: list[list[Any]] | None = None,
 ) -> np.ndarray:
     """Reference: shares and cash. At each open a position whose open is through its stop-
     loss or take-profit, a distance from the price its opening trade filled at, is sold
@@ -298,7 +299,9 @@ def simulate(
     The others trade to the previous close's target of the open's value at the price where
     their orders fill, or keep their shares. A position held from the open is then sold at
     its stop-loss, else at its take-profit, if the bar reaches either, and an order inside
-    the bar then does not fill. Fees and slippage are paid on the notional at each price."""
+    the bar then does not fill. Fees and slippage are paid on the notional at each price.
+    `trades` receives [ticker, side, entry day, entry price, exit day, exit price, reason,
+    profit] of each trade as it ends, the profit being the cash it brought in and took."""
     assert prices.high is not None and prices.low is not None
     o, h, lo, c = (
         np.nan_to_num(f.to_numpy()) for f in (prices.open, prices.high, prices.low, prices.close)
@@ -313,6 +316,13 @@ def simulate(
     shares, entry, out = np.zeros(k), np.full(k, np.nan), np.zeros(k)
     cash, value = 1.0, 1.0
     returns = []
+    opened_on, flow = np.zeros(k, dtype=int), np.zeros(k)
+    log = [] if trades is None else trades
+
+    def end(t: int, j: int, price: float, reason: str) -> None:
+        log.append(
+            [j, np.sign(shares[j]), opened_on[j], entry[j], t, price, reason, float(flow[j])]
+        )
 
     def levels(t: int, j: int, side: float, price: float) -> tuple[float, float]:
         """The lower and the upper level on day t of a position on `side` entered at
@@ -321,11 +331,18 @@ def simulate(
             return price * (1 - sl[t - 1, j]), price * (1 + tp[t - 1, j])
         return price * (1 - tp[t - 1, j]), price * (1 + sl[t - 1, j])
 
+    def at_market(t: int, j: int, side: float) -> bool:
+        """Whether a trade on `side` fills at the open of day t."""
+        lim, stp = limit[t - 1, j], stop[t - 1, j]
+        market = side == 0 or (np.isnan(lim) and np.isnan(stp))
+        return bool(market or side * o[t, j] <= side * lim or side * o[t, j] >= side * stp)
+
     for t in range(1, len(o)):
         held = shares * c[t - 1]
         idle = value - np.abs(held).sum()
         fee = borrow_bps / 1e4 / 252 * np.maximum(-held, 0.0).sum()
         cash += rate[t - 1] * idle - fee
+        flow -= borrow_bps / 1e4 / 252 * np.maximum(-held, 0.0)
         at_open = cash + shares @ o[t]
 
         traded = 0.0
@@ -335,6 +352,11 @@ def simulate(
             if shares[j] != 0 and (o[t, j] <= down or o[t, j] >= up):
                 traded += abs(shares[j] * o[t, j])
                 cash += shares[j] * o[t, j]
+                flow[j] += shares[j] * o[t, j] - cost_rate * abs(shares[j] * o[t, j])
+                lost = o[t, j] <= down if shares[j] > 0 else o[t, j] >= up
+                # The target's own sale at the open comes before the level's.
+                closes = w[t - 1, j] * shares[j] <= 0 and at_market(t, j, -np.sign(shares[j]))
+                end(t, j, o[t, j], "signal" if closes else "stop" if lost else "target")
                 out[j], shares[j], entry[j], base[j] = np.sign(shares[j]), 0.0, np.nan, 0.0
         goal = w[t - 1].copy()
         for j in range(k):
@@ -346,8 +368,7 @@ def simulate(
         for j in range(k):
             side = np.sign(goal[j] - base[j])
             lim, stp = limit[t - 1, j], stop[t - 1, j]
-            market = side == 0 or (np.isnan(lim) and np.isnan(stp))
-            if market or side * o[t, j] <= side * lim or side * o[t, j] >= side * stp:
+            if at_market(t, j, side):
                 fills[j] = o[t, j]
             elif (h[t, j] >= stp) if side > 0 else (lo[t, j] <= stp):
                 fills[j] = stp
@@ -377,8 +398,15 @@ def simulate(
         new = np.where(filled, new, shares)
         for j in range(k):
             opened = new[j] != 0 and (shares[j] == 0 or np.sign(new[j]) != np.sign(shares[j]))
+            if shares[j] != 0 and (opened or new[j] == 0):  # closed or turned
+                flow[j] += shares[j] * p[j] - cost_rate * abs(shares[j] * p[j])
+                end(t, j, p[j], "signal")
+            elif filled[j] and not opened:
+                flow[j] += (shares[j] - new[j]) * p[j]
+                flow[j] -= cost_rate * abs(goal[j] * at_open - shares[j] * p[j])
             if opened:
-                entry[j] = fills[j]
+                entry[j], opened_on[j] = fills[j], t
+                flow[j] = -new[j] * p[j] - cost_rate * abs(goal[j] * at_open)
             elif new[j] == 0:
                 entry[j] = np.nan
         cash += ((shares - new) * p).sum() - cost
@@ -387,15 +415,22 @@ def simulate(
             if not np.isnan(exits[j]) and shares[j] != 0:
                 proceeds = shares[j] * exits[j]
                 cash += proceeds - cost_rate * abs(proceeds)
+                flow[j] += proceeds - cost_rate * abs(proceeds)
+                lost = exits[j] < o[t, j] if shares[j] > 0 else exits[j] > o[t, j]
+                end(t, j, exits[j], "stop" if lost else "target")
                 out[j], shares[j], entry[j] = np.sign(shares[j]), 0.0, np.nan
         new_value = cash + shares @ c[t]
         returns.append(new_value / value - 1)
         value = new_value
+    for j in np.flatnonzero(shares).tolist():
+        flow[j] += shares[j] * c[-1, j]
+        end(len(o) - 1, j, c[-1, j], "end of data")
     return np.array(returns)
 
 
-@pytest.mark.parametrize("seed", range(6))
-def test_levels_match_share_simulation(seed: int) -> None:
+def level_case(seed: int) -> tuple[pd.DataFrame, Prices, Orders]:
+    """Targets held a while, with interest on cash, limits and stops around each close and
+    distances."""
     weights, prices = _market(seed=seed)
     rng = np.random.default_rng(seed + 100)
     renewed = np.broadcast_to(rng.random((len(weights), 1)) > 0.5, weights.shape)
@@ -407,13 +442,18 @@ def test_levels_match_share_simulation(seed: int) -> None:
 
     sl, tp = _distances(prices, seed)
     orders = Orders(limit=around(), stop=around(), stop_loss=sl, take_profit=tp)
-    earning = replace(prices, cash_rate=0.0002)
-    result = run(weights, earning, Costs(borrow_bps=300.0), orders=orders, max_leverage=2.0)
-    expected = simulate(weights, earning, orders, Costs().rate, 300.0)
+    return weights, replace(prices, cash_rate=0.0002), orders
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_levels_match_share_simulation(seed: int) -> None:
+    weights, prices, orders = level_case(seed)
+    result = run(weights, prices, Costs(borrow_bps=300.0), orders=orders, max_leverage=2.0)
+    expected = simulate(weights, prices, orders, Costs().rate, 300.0)
     assert result.returns.to_numpy() == pytest.approx(expected, rel=1e-9, abs=1e-12)
     # Levels sell positions and keep tickers flat while their targets are not.
     plain = replace(orders, stop_loss=None, take_profit=None)
-    without = run(weights, earning, Costs(borrow_bps=300.0), orders=plain, max_leverage=2.0)
+    without = run(weights, prices, Costs(borrow_bps=300.0), orders=plain, max_leverage=2.0)
     targets = weights.shift(1).iloc[1:].to_numpy() != 0
     flat = [((r.weights.to_numpy() == 0) & targets).mean() for r in (result, without)]
     assert flat[0] > flat[1] + 0.1
