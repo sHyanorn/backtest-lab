@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from backtest_lab.strategies.base import MarketData, ticker_field
+from backtest_lab.strategies.base import MarketData, flat_without_signal, ticker_field
 
 
 @dataclass(frozen=True)
@@ -31,4 +31,4 @@ class MovingAverageCrossover:
         slow = close.rolling(self.slow).mean()
         below = -1.0 if self.allow_short else 0.0
         w = pd.Series(np.where(fast > slow, 1.0, below), index=close.index)
-        return w.where(slow.notna()).to_frame(self.ticker)
+        return flat_without_signal(w.where(slow.notna()).to_frame(self.ticker))

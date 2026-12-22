@@ -109,6 +109,29 @@ def test_weights_use_only_data_known_that_day(strategy: Strategy) -> None:
     _assert_no_lookahead(strategy)
 
 
+@pytest.mark.parametrize("name", STRATEGIES)
+def test_no_registered_strategy_holds_shares_over_a_gap_in_its_prices(name: str) -> None:
+    # An empty row after the first full one would hold the shares (D066).
+    data = _market()
+    for column in range(2):
+        for gap in (slice(300, 301), slice(300, None)):
+            close = data.prices.close.copy()
+            close.iloc[gap, column] = np.nan
+            cut = replace(data, prices=replace(data.prices, close=close))
+            weights = STRATEGIES[name]().weights(cut)
+            full = weights.notna().all(axis=1)
+            assert full.any() and full[full.idxmax() :].all()
+
+
+def test_rate_rotation_is_flat_while_a_price_is_missing() -> None:
+    data = _market()
+    close = data.prices.close.copy()
+    close.iloc[300, 0] = np.nan
+    weights = RateRotation().weights(replace(data, prices=replace(data.prices, close=close)))
+    assert weights.iloc[300].tolist() == [0.0, 0.0]
+    assert (weights.drop(index=DATES[300]).sum(axis=1).iloc[5:] == 1.0).all()
+
+
 def test_a_one_day_peek_is_caught() -> None:
     with pytest.raises(AssertionError):
         _assert_no_lookahead(PeekingCrossover(fast=10, slow=200))

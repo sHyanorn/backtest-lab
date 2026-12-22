@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from backtest_lab.strategies.base import MarketData, ticker_field
+from backtest_lab.strategies.base import MarketData, flat_without_signal, ticker_field
 
 
 @dataclass(frozen=True)
@@ -34,4 +34,4 @@ class MeanReversion:
         w = pd.Series(
             np.select([z > self.entry_z, z < -self.entry_z], [above, 1.0], 0.0), index=close.index
         )
-        return w.where(mean.notna()).to_frame(self.ticker)
+        return flat_without_signal(w.where(mean.notna()).to_frame(self.ticker))

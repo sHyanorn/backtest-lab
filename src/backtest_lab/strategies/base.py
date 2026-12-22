@@ -109,6 +109,13 @@ class Ordering(Protocol):
     def orders(self, data: MarketData) -> Orders: ...
 
 
+def flat_without_signal(weights: pd.DataFrame) -> pd.DataFrame:
+    """`weights` with 0 in the rows after the first full one that lack a signal, such as
+    those of a gap in the prices, which would hold the shares if empty (D066)."""
+    lacks = weights.isna().any(axis=1)
+    return weights.mask(lacks & (~lacks).cummax(), 0.0, axis=0)
+
+
 def strategy_orders(strategy: object, data: MarketData) -> Orders | None:
     """The strategy's orders, or None for one that trades at the open."""
     return strategy.orders(data) if isinstance(strategy, Ordering) else None

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from backtest_lab.strategies.base import MarketData, series_field, ticker_field
+from backtest_lab.strategies.base import MarketData, flat_without_signal, series_field, ticker_field
 
 
 @dataclass(frozen=True)
@@ -38,4 +38,4 @@ class RateRotation:
         smooth = spread.rolling(self.smoothing).mean()
         listed = data.prices.close[[self.risk_on, self.risk_off]].notna().all(axis=1)
         on = (smooth > self.threshold).astype("float64").where(smooth.notna() & listed)
-        return pd.DataFrame({self.risk_on: on, self.risk_off: 1.0 - on})
+        return flat_without_signal(pd.DataFrame({self.risk_on: on, self.risk_off: 1.0 - on}))

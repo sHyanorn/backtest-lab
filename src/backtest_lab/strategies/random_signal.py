@@ -5,7 +5,12 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from backtest_lab.strategies.base import MarketData, categorical_field, ticker_field
+from backtest_lab.strategies.base import (
+    MarketData,
+    categorical_field,
+    flat_without_signal,
+    ticker_field,
+)
 
 
 @dataclass(frozen=True)
@@ -33,4 +38,5 @@ class RandomSignal:
         n = len(close)
         draws = np.random.default_rng(self.seed).random(-(-n // self.hold))
         direction = np.repeat(np.where(draws < 0.5, -1.0, 1.0), self.hold)[:n]
-        return pd.Series(direction, index=close.index).where(close.notna()).to_frame(self.ticker)
+        w = pd.Series(direction, index=close.index).where(close.notna())
+        return flat_without_signal(w.to_frame(self.ticker))

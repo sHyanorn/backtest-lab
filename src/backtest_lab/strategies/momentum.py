@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from backtest_lab.strategies.base import MarketData, ticker_field
+from backtest_lab.strategies.base import MarketData, flat_without_signal, ticker_field
 
 
 @dataclass(frozen=True)
@@ -35,4 +35,4 @@ class TimeSeriesMomentum:
         w = pd.Series(np.sign(trailing.to_numpy()), index=close.index)
         if not self.allow_short:
             w = w.clip(lower=0.0)
-        return w.to_frame(self.ticker)
+        return flat_without_signal(w.to_frame(self.ticker))
