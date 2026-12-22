@@ -12,15 +12,15 @@ These searches and tests were registered before any strategy was run on their da
 
 ## Test your strategy
 
-Needs Python 3.12 or later. This installs the main branch, then fetches and imports synthetic prices to try it on. The examples need backtest-lab 0.2.0 or later:
+Needs Python 3.12 or later. This installs the package, then fetches and imports synthetic prices to try it on. The examples need backtest-lab 0.2.0 or later:
 
 ```bash
-pip install "git+https://github.com/sHyanorn/backtest-lab"
+pip install backtest-lab
 curl -O https://raw.githubusercontent.com/sHyanorn/backtest-lab/main/tests/data/XYZ.csv
 python -m backtest_lab.data.update --csv XYZ.csv   # stores XYZ in data/
 ```
 
-For prices of your own, name the file after its ticker and write that ticker for XYZ below. Files from yfinance's `Ticker.history()` import as they are; [the guide](docs/GUIDE.md#prices-from-a-csv-file) has the format of any other.
+For prices of your own, name the file after its ticker and write that ticker for XYZ below. Files from yfinance's `Ticker.history()` import as they are; [the guide](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#prices-from-a-csv-file) has the format of any other.
 
 ### 1. Write it
 
@@ -114,7 +114,7 @@ mean_difference: p-value 1.000
 | Minimum backtest length | Is the history long enough for that many settings? |
 | Parameter sensitivity | Do neighbouring settings keep the Sharpe ratio? |
 
-[docs/GUIDE.md](docs/GUIDE.md) has stop-losses and other orders, the table of trades, cash and borrow rates, notebooks and each check's own numbers.
+[docs/GUIDE.md](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md) has stop-losses and other orders, the table of trades, cash and borrow rates, notebooks and each check's own numbers.
 
 ### In the browser
 
@@ -141,10 +141,10 @@ Three searches on SPY from 1993 to October 2026:
 
 - Returns are net of 1 bp fees and 5 bps slippage per side, with no borrow fee on shorts, and Sharpe ratios are annualized.
 - The moving average has a higher Sharpe ratio than buy and hold because its volatility is lower (12.5% against 18.7%), and its CAGR is lower too (9.7% against 10.8%).
-- Both searches mainly found that long only beats long/short on SPY. Among the long-only settings, picking the best is [not shown to beat picking at random](docs/DEMO.md#long-only-against-longshort): their PBO, computed after the results were known, is 0.42 and 0.72.
+- Both searches mainly found that long only beats long/short on SPY. Among the long-only settings, picking the best is [not shown to beat picking at random](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DEMO.md#long-only-against-longshort): their PBO, computed after the results were known, is 0.42 and 0.72.
 - One of the control's six failures, parameter sensitivity, is uninformative, since neighbouring seeds are unrelated.
 
-![The dashboard for the moving-average search: a borderline verdict with one borderline check out of eight, a separate table against SPY buy and hold, and equity on a log scale with drawdown below it from 1994 to 2026.](docs/images/dashboard.png)
+![The dashboard for the moving-average search: a borderline verdict with one borderline check out of eight, a separate table against SPY buy and hold, and equity on a log scale with drawdown below it from 1994 to 2026.](https://raw.githubusercontent.com/sHyanorn/backtest-lab/main/docs/images/dashboard.png)
 
 ### Against buy and hold
 
@@ -152,13 +152,13 @@ On the US market from 1926 to 1993, no setting of either grid is shown to beat b
 
 The grids are those of the moving-average and momentum searches, on samples they never saw. A family is one sample, one grid and one criterion, and Holm's method corrects for testing several. Small true differences are unlikely to be found: as a rough guide for a long-only setting, a finding needs an annualized Sharpe ratio higher by about 0.25 to 0.28 on the US market and 0.45 to 0.55 on an ETF.
 
-[docs/DEMO.md](docs/DEMO.md) has every check and family, the samples and costs, and the analyses made after the results were known, labelled post hoc.
+[docs/DEMO.md](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DEMO.md) has every check and family, the samples and costs, and the analyses made after the results were known, labelled post hoc.
 
 ## Check the work
 
-- **Methods:** [docs/METHODS.md](docs/METHODS.md) gives each check's formula, source and tests.
-- **Registration:** [the searches](docs/DECISIONS.md#d021-pre-registered-demo), [the verdict thresholds](docs/DECISIONS.md#d022-credibility-report-verdicts) and [the tests against buy and hold](docs/DECISIONS.md#d043-registered-tests-against-buy-and-hold-on-samples-the-grids-never-saw) were fixed in advance.
-- **Results:** the files in `results/` are fixed, and CI checks their SHA-256. [The notebook](notebooks/demo.ipynb) derives each report's statistics again from the inputs stored in it, and [DEMO.md](docs/DEMO.md#reproduce) has the commands that rerun the studies.
+- **Methods:** [docs/METHODS.md](https://github.com/sHyanorn/backtest-lab/blob/main/docs/METHODS.md) gives each check's formula, source and tests.
+- **Registration:** [the searches](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS.md#d021-pre-registered-demo), [the verdict thresholds](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS.md#d022-credibility-report-verdicts) and [the tests against buy and hold](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS.md#d043-registered-tests-against-buy-and-hold-on-samples-the-grids-never-saw) were fixed in advance.
+- **Results:** the files in `results/` are fixed, and CI checks their SHA-256. [The notebook](https://github.com/sHyanorn/backtest-lab/blob/main/notebooks/demo.ipynb) derives each report's statistics again from the inputs stored in it, and [DEMO.md](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DEMO.md#reproduce) has the commands that rerun the studies.
 - **Code:** from a clone, these run the tests and checks:
 
 ```bash
@@ -171,8 +171,8 @@ cd web && npm ci && npm test && npm run build && npx playwright install chromium
 
 - **A pass is no proof of timing ability.** In a market that rose over the sample, a long-only setting with no timing ability often comes out borderline or passing. No check compares it with buy and hold; only the p-values do.
 - **A report needs six years of prices, and a pass ten independent settings.** The six years are 1,512 trading days that all settings share. PBO and DSR cannot pass with fewer than 10 effectively independent settings, and the 19 averages above count as about 3.
-- **The look-ahead check is partial.** A search stops when its first or last setting reads later prices at one of up to 20 closes. A look-ahead that shows only elsewhere [passes](docs/GUIDE.md#the-look-ahead-check).
-- **Cash earns nothing and shorts pay 25 bps a year** unless you [set other rates](docs/GUIDE.md#costs-borrow-fee-and-cash).
-- **The fetched data know the future in two ways.** The individual stocks were chosen because they exist today, which is [survivorship bias](docs/DECISIONS.md#d009-instrument-universe), and macro data is the [latest revised vintage](docs/DECISIONS.md#d010-macro-publication-lag-and-revisions).
+- **The look-ahead check is partial.** A search stops when its first or last setting reads later prices at one of up to 20 closes. A look-ahead that shows only elsewhere [passes](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#the-look-ahead-check).
+- **Cash earns nothing and shorts pay 25 bps a year** unless you [set other rates](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#costs-borrow-fee-and-cash).
+- **The fetched data know the future in two ways.** The individual stocks were chosen because they exist today, which is [survivorship bias](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS.md#d009-instrument-universe), and macro data is the [latest revised vintage](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS.md#d010-macro-publication-lag-and-revisions).
 
 For research and education only. Not investment advice. MIT licence.

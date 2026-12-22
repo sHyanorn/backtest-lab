@@ -13,6 +13,12 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 GUIDE = (ROOT / "docs" / "GUIDE.md").read_text(encoding="utf-8")
 
 
+def test_the_links_of_the_readme_work_on_pypi() -> None:
+    """PyPI shows README.md without the repository around it, so a relative link leads nowhere."""
+    links = re.findall(r"\]\(([^)]*)\)", README)
+    assert links and [link for link in links if not link.startswith("https://")] == []
+
+
 def _block(document: str, language: str, containing: str) -> str:
     """The document's one code block in `language` that holds `containing`."""
     blocks = re.findall(rf"^```{language}\n(.*?)^```$", document, re.DOTALL | re.MULTILINE)

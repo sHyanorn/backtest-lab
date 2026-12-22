@@ -1,15 +1,21 @@
 name: release
-# A pushed tag v* is released with its section of CHANGELOG.md, the wheel and
-# the source archive. Run by hand on main, the workflow does the same for the
-# version of CHANGELOG.md's newest section and makes the tag with the release
-# page, on the commit it started from. Run by hand on another branch, it checks
-# and builds the same and publishes nothing (D068).
+# A pushed tag v* is released: the wheel and the source archive go to PyPI, then
+# to a release page with the tag's section of CHANGELOG.md. Run by hand on main,
+# the workflow does the same for the version of CHANGELOG.md's newest section and
+# makes the tag with the release page, on the commit it started from. Run by hand
+# on another branch, it checks and builds the same and publishes nothing (D068,
+# D069).
 run-name: ${{ github.event_name == 'push' && github.ref_name || github.ref == 'refs/heads/main' && 'release from main' || format('rehearsal on {0}', github.ref_name) }}
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+
+# A second run by hand waits for the first and then finds its tag.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -49,12 +55,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  release:
-    name: release ${{ needs.version.outputs.tag }}
+  build:
+    name: build ${{ needs.version.outputs.tag }}
     needs: version
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     env:
       TAG: ${{ needs.version.outputs.tag }}
     steps:
@@ -80,21 +84,59 @@ jobs:
             uv pip install -p "$RUNNER_TEMP/venv-$python" dist/*.whl
             (cd "$RUNNER_TEMP" && "venv-$python/bin/python" -c "import backtest_lab.data.store, backtest_lab.strategies, backtest_lab.validation.report, backtest_lab.validation.search")
           done
-      # A tag made with the workflow's token starts no other run.
-      - name: Create the release page, and in a run by hand its tag
-        if: github.event_name == 'push' || github.ref == 'refs/heads/main'
-        run: |
-          url=$(gh release create "$TAG" dist/* "$TAG_FROM" --title "${GITHUB_REPOSITORY#*/} ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md")
-          echo "Released: $url" >> "$GITHUB_STEP_SUMMARY"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_FROM: ${{ github.event_name == 'push' && '--verify-tag' || format('--target={0}', github.sha) }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes.md
       - name: List what a run on main would publish
         if: github.event_name != 'push' && github.ref != 'refs/heads/main'
         run: |
           {
-            echo "Rehearsal: nothing is published. A run on main makes the tag $TAG and its release page with these files and notes:"
+            echo "Rehearsal: nothing is published. A run on main uploads these files to PyPI, then makes the tag $TAG and its release page with the same files and these notes:"
             echo
             printf -- '- %s\n' dist/*
             cat "$RUNNER_TEMP/notes.md"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The upload comes before the release page, so a failed one leaves no tag.
+  pypi:
+    needs: build
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github:
+    needs: [version, pypi]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+      # A tag made with the workflow's token starts no other run.
+      - name: Create the release page, and in a run by hand its tag
+        run: |
+          url=$(gh release create "$TAG" dist/* "$TAG_FROM" --title "${GITHUB_REPOSITORY#*/} ${TAG#v}" --notes-file notes.md)
+          echo "Released: $url" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_FROM: ${{ github.event_name == 'push' && '--verify-tag' || format('--target={0}', github.sha) }}

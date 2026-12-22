@@ -496,3 +496,10 @@
 - On another branch it checks and builds the same and lists in its summary what a run on main would publish
 - A tag made with the workflow's own token starts no other run, so a version is released once
 - Limits: GitHub names a run before it reads the repository's files, so the version stands in the name of the job and in the summary, and the run is called `release from main`. GitHub refuses the workflow's token a tag on a commit whose workflow files differ from main's, so a run fails without a tag when a change to them lands on main while it runs
+
+## D069 Releases are on PyPI
+- Date: 2026-12-23
+- An install named a git address, so it needed git and took the main branch instead of a release
+- `release.yml` uploads the wheel and the source archive to PyPI by Trusted Publishing, which stores no token: a job of its own in the environment `pypi` holds the only right to upload. It gets the files the build job checked, and the job after it puts the same files on the release page and makes the tag, so a failed upload leaves neither and the run can be started again. A second run by hand waits for the first, so two commits cannot each upload a part of one version
+- PyPI shows README.md by itself, so its links are absolute and lead to main, and a test refuses a relative one
+- Limit: an upload is final and the tag comes after it, so a change to a workflow file that lands on main while a release runs (D068) leaves the version on PyPI without a tag or a release page
