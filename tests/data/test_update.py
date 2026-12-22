@@ -142,6 +142,27 @@ GOOD = "date,open,high,low,close\n2024-01-02,10,11,9,10.5\n2024-01-03,10.5,11,10
         ),
         (GOOD + "01/04/2024,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
         (GOOD + "2024-02-30,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
+        (
+            GOOD + "2024-01-03 15:00:00+00:00,10.8,11,10,10.9\n",
+            "row 4: expected a date, or one at 00:00, got '2024-01-03 15:00:00+00:00', the time"
+            " of a bar within the day or of midnight in another zone, whose date is another",
+        ),
+        (
+            "date,open,high,low,close,stock splits\n2024-01-02,20,22,18,20,0\n"
+            "2024-01-03,10.2,11,10,10.5,2\n",
+            "row 3: expected prices adjusted for splits, got a close of 10.5 after 20 on the day"
+            " of a split by 2; add an Adj Close column or adjust the prices before that day",
+        ),
+        (
+            "date,open,high,low,close,stock splits\n2024-01-02,1,1.1,0.9,1,\n"
+            "2024-01-03,9.5,11,9,10.4,0.1\n",
+            "row 3: expected prices adjusted for splits, got a close of 10.4 after 1 on the day"
+            " of a split by 0.1; add an Adj Close column or adjust the prices before that day",
+        ),
+        (
+            "date,open,high,low,close,stock splits\n2024-01-02,1,1.1,0.9,1,two\n",
+            "row 2: expected a number for stock splits, got 'two'",
+        ),
         (GOOD + "2024-01-04 noon,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
         (GOOD + "20240104,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
         (GOOD + "2024-01-03,10.8,11,10,10.9\n", "row 4: expected a date after 2024-01-03"),
@@ -191,6 +212,20 @@ def test_files_of_yfinance_and_files_with_an_adjusted_close_import_as_they_are(
         [9.0, 10.0, 10.6],
         [10.5, 10.8, 11.0],
     ]
+
+
+@pytest.mark.parametrize(
+    ("split", "close"),
+    [("2", "10.9"), ("0.1", "10.2"), ("1.05", "9.9"), ("2", "7.5"), ("0", "5.2")],
+)
+def test_a_split_the_prices_allow_for_or_too_small_to_tell_imports(
+    tmp_path: Path, split: str, close: str
+) -> None:
+    text = f"""date,open,high,low,close,stock splits
+2024-01-02,10,11,9,10.5,0
+2024-01-03,{close},11,5,{close},{split}
+"""
+    assert _import(tmp_path, "XYZ.csv", text) == 0
 
 
 def test_csv_prices_pass_the_quality_checks(

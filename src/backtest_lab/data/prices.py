@@ -33,7 +33,8 @@ OVERLAP_ROWS = 10
 REL_TOL = 1e-5
 CSV_COLUMNS = ("date", "open", "high", "low", "close")
 CSV_OPTIONAL = ("volume", "adj close")
-CSV_IGNORED = ("dividends", "stock splits", "capital gains")  # yfinance's prices allow for them
+# yfinance's prices allow for these; a split is only looked at to see that they do.
+CSV_IGNORED = ("dividends", "stock splits", "capital gains")
 
 type Fetcher = Callable[[str, date | None, date], pd.DataFrame]
 
@@ -78,9 +79,10 @@ def read_csv(path: Path) -> pd.DataFrame:
     The header names the columns date, open, high, low, close and optionally volume and
     adj close, in any order and case; the dividends, stock splits and capital gains that
     yfinance adds are ignored. Each row is a trading day, oldest first, with the date as
-    YYYY-MM-DD, a time and a zone after it cut off, and a number in every other field; blank
-    rows are skipped. With an adj close, the open, high and low are adjusted by its ratio to
-    the close and the close is the adjusted one; without, prices are used as given.
+    YYYY-MM-DD, a time of 00:00 and a zone after it cut off, and a number in every other
+    field; blank rows are skipped. With an adj close, the open, high and low are adjusted by
+    its ratio to the close and the close is the adjusted one; without, prices are used as
+    given, and a file whose close moves by the ratio of a split on its day is refused.
     """
 
     def refuse(row: int, expected: str) -> NoReturn:
@@ -105,7 +107,7 @@ def read_csv(path: Path) -> pd.DataFrame:
         wanted = f"{', '.join(CSV_COLUMNS)} and optionally {' and '.join(CSV_OPTIONAL)}"
         refuse(1, f"the columns {wanted}, got {','.join(header)!r}")
     dates: list[date] = []
-    values: list[list[float]] = []
+    bars: list[dict[str, float]] = []
     for row_number, row in enumerate(rows[1:], start=2):
         if not row:
             continue
@@ -116,16 +118,21 @@ def read_csv(path: Path) -> pd.DataFrame:
         try:
             day_text, _, clock = text.replace("T", " ").partition(" ")
             day = datetime.strptime(day_text, "%Y-%m-%d").date()
-            if clock:
-                time.fromisoformat(clock)
+            at = time.fromisoformat(clock) if clock else time()
         except ValueError:
             refuse(row_number, f"a date as YYYY-MM-DD, got {text!r}")
+        if at.replace(tzinfo=None) != time():
+            refuse(
+                row_number,
+                f"a date, or one at 00:00, got {text!r}, the time of a bar within the day or of "
+                "midnight in another zone, whose date is another",
+            )
         if dates and day <= dates[-1]:
             refuse(row_number, f"a date after {dates[-1]}, got {text!r}")
         dates.append(day)
-        numbers = []
+        bar = {}
         for name, value in fields.items():
-            if name in CSV_IGNORED:
+            if name in CSV_IGNORED and not (name == "stock splits" and value):
                 continue
             try:
                 number = float(value)
@@ -133,10 +140,18 @@ def read_csv(path: Path) -> pd.DataFrame:
                 number = math.nan  # refused below, as are "nan" and "inf"
             if not math.isfinite(number):
                 refuse(row_number, f"a number for {name}, got {value!r}")
-            numbers.append(number)
-        values.append(numbers)
+            bar[name] = number
+        split = bar.pop("stock splits", 0.0)
+        if bars and "adj close" not in bar and _unadjusted(split, bars[-1]["close"], bar["close"]):
+            refuse(
+                row_number,
+                f"prices adjusted for splits, got a close of {bar['close']:g} after "
+                f"{bars[-1]['close']:g} on the day of a split by {split:g}; add an Adj Close "
+                "column or adjust the prices before that day",
+            )
+        bars.append(bar)
     kept = [name for name in names if name not in ("date", *CSV_IGNORED)]
-    df = pd.DataFrame(values, columns=kept, dtype="float64")
+    df = pd.DataFrame(bars, columns=kept, dtype="float64")
     df.index = pd.DatetimeIndex(dates, name="date").as_unit("us")
     if "adj close" in df:
         factor = df["adj close"] / df["close"]
@@ -145,6 +160,14 @@ def read_csv(path: Path) -> pd.DataFrame:
         df["close"] = df["adj close"]
     df = df.assign(adj_close=df["close"], dividends=0.0, splits=0.0)
     return df.reindex(columns=PRICE_COLUMNS)
+
+
+def _unadjusted(split: float, before: float, close: float) -> bool:
+    """Whether a close moves by about the ratio of a split on its day, nearer to it than to
+    no move at all. A split by less than 5 for 4 can pass for a day's move and is not judged."""
+    if min(split, before, close) <= 0 or not abs(math.log(split)) > math.log(1.24):
+        return False
+    return abs(math.log(close / before) + math.log(split)) < abs(math.log(split)) / 2
 
 
 def save(frames: Mapping[str, pd.DataFrame], root: Path) -> None:
