@@ -3,7 +3,7 @@
 import csv
 import math
 from collections.abc import Callable, Mapping
-from datetime import date, datetime
+from datetime import date, datetime, time
 from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
@@ -31,7 +31,9 @@ _YF_COLUMNS = {
 # history was rewritten by a new split or dividend and is fetched in full.
 OVERLAP_ROWS = 10
 REL_TOL = 1e-5
-CSV_COLUMNS = ("date", "open", "high", "low", "close")  # and optionally volume
+CSV_COLUMNS = ("date", "open", "high", "low", "close")
+CSV_OPTIONAL = ("volume", "adj close")
+CSV_IGNORED = ("dividends", "stock splits", "capital gains")  # yfinance's prices allow for them
 
 type Fetcher = Callable[[str, date | None, date], pd.DataFrame]
 
@@ -73,10 +75,12 @@ def download(ticker: str, start: date | None, end: date) -> pd.DataFrame:
 def read_csv(path: Path) -> pd.DataFrame:
     """Daily bars from a CSV file in the cached layout (D050).
 
-    The header names the columns date, open, high, low, close and optionally volume, in
-    any order. Each row is a trading day, oldest first, with the date as YYYY-MM-DD and
-    a number in every other field; blank rows are skipped. Prices are used as given: the
-    adjusted close is the close, with no dividends or splits.
+    The header names the columns date, open, high, low, close and optionally volume and
+    adj close, in any order and case; the dividends, stock splits and capital gains that
+    yfinance adds are ignored. Each row is a trading day, oldest first, with the date as
+    YYYY-MM-DD, a time and a zone after it cut off, and a number in every other field; blank
+    rows are skipped. With an adj close, the open, high and low are adjusted by its ratio to
+    the close and the close is the adjusted one; without, prices are used as given.
     """
 
     def refuse(row: int, expected: str) -> NoReturn:
@@ -89,9 +93,17 @@ def read_csv(path: Path) -> pd.DataFrame:
         except csv.Error as exc:  # such as a field over the csv module's 131072 characters
             raise ValueError(f"{path}, line {reader.line_num}: {exc}") from exc
     header = rows[0] if rows else []
-    if sorted(header) not in (sorted(CSV_COLUMNS), sorted([*CSV_COLUMNS, "volume"])):
-        got = ",".join(header)
-        refuse(1, f"the columns {', '.join(CSV_COLUMNS)} and optionally volume, got {got!r}")
+    if header[:1] == ["Price"] and len(rows) > 1 and rows[1][:1] == ["Ticker"]:
+        refuse(
+            1,
+            "one row of names, got yf.download's header over two; write the file with "
+            "yf.download(..., multi_level_index=False) or yf.Ticker(...).history()",
+        )
+    names = [name.lower().replace("_", " ") for name in header]
+    known = {*CSV_COLUMNS, *CSV_OPTIONAL, *CSV_IGNORED}
+    if not set(CSV_COLUMNS) <= set(names) <= known or len(set(names)) < len(names):
+        wanted = f"{', '.join(CSV_COLUMNS)} and optionally {' and '.join(CSV_OPTIONAL)}"
+        refuse(1, f"the columns {wanted}, got {','.join(header)!r}")
     dates: list[date] = []
     values: list[list[float]] = []
     for row_number, row in enumerate(rows[1:], start=2):
@@ -99,10 +111,13 @@ def read_csv(path: Path) -> pd.DataFrame:
             continue
         if len(row) != len(header):
             refuse(row_number, f"{len(header)} fields, got {len(row)}")
-        fields = dict(zip(header, row, strict=True))
+        fields = dict(zip(names, row, strict=True))
         text = fields.pop("date")
         try:
-            day = datetime.strptime(text, "%Y-%m-%d").date()
+            day_text, _, clock = text.replace("T", " ").partition(" ")
+            day = datetime.strptime(day_text, "%Y-%m-%d").date()
+            if clock:
+                time.fromisoformat(clock)
         except ValueError:
             refuse(row_number, f"a date as YYYY-MM-DD, got {text!r}")
         if dates and day <= dates[-1]:
@@ -110,6 +125,8 @@ def read_csv(path: Path) -> pd.DataFrame:
         dates.append(day)
         numbers = []
         for name, value in fields.items():
+            if name in CSV_IGNORED:
+                continue
             try:
                 number = float(value)
             except ValueError:
@@ -118,11 +135,16 @@ def read_csv(path: Path) -> pd.DataFrame:
                 refuse(row_number, f"a number for {name}, got {value!r}")
             numbers.append(number)
         values.append(numbers)
-    df = pd.DataFrame(values, columns=[c for c in header if c != "date"], dtype="float64")
+    kept = [name for name in names if name not in ("date", *CSV_IGNORED)]
+    df = pd.DataFrame(values, columns=kept, dtype="float64")
     df.index = pd.DatetimeIndex(dates, name="date").as_unit("us")
-    return df.assign(adj_close=df["close"], dividends=0.0, splits=0.0).reindex(
-        columns=PRICE_COLUMNS
-    )
+    if "adj close" in df:
+        factor = df["adj close"] / df["close"]
+        for name in ("open", "high", "low"):
+            df[name] *= factor
+        df["close"] = df["adj close"]
+    df = df.assign(adj_close=df["close"], dividends=0.0, splits=0.0)
+    return df.reindex(columns=PRICE_COLUMNS)
 
 
 def save(frames: Mapping[str, pd.DataFrame], root: Path) -> None:

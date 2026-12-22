@@ -131,10 +131,19 @@ GOOD = "date,open,high,low,close\n2024-01-02,10,11,9,10.5\n2024-01-03,10.5,11,10
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ("Date,Open,High,Low,Close\n2024-01-02,10,11,9,10.5\n", "row 1: expected the columns"),
-        ("date,open,high,low,close,adj_close\n2024-01-02,10,11,9,10.5,10\n", "row 1: expected"),
+        ("date,open,high,low\n2024-01-02,10,11,9\n", "row 1: expected the columns"),
+        ("date,open,high,low,close,vwap\n2024-01-02,10,11,9,10.5,10\n", "row 1: expected"),
+        ("date,open,high,low,close,Close\n2024-01-02,10,11,9,10.5,10\n", "row 1: expected"),
+        (
+            "Price,Close,High,Low,Open,Volume\nTicker,XYZ,XYZ,XYZ,XYZ,XYZ\nDate,,,,,\n"
+            "2024-01-02,10.5,11,9,10,100\n",
+            "row 1: expected one row of names, got yf.download's header over two; write the file"
+            " with yf.download(..., multi_level_index=False) or yf.Ticker(...).history()",
+        ),
         (GOOD + "01/04/2024,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
         (GOOD + "2024-02-30,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
+        (GOOD + "2024-01-04 noon,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
+        (GOOD + "20240104,10.8,11,10,10.9\n", "row 4: expected a date as YYYY-MM-DD"),
         (GOOD + "2024-01-03,10.8,11,10,10.9\n", "row 4: expected a date after 2024-01-03"),
         (GOOD + "2024-01-04,10.8,11,,10.9\n", "row 4: expected a number for low, got ''"),
         (GOOD + "\n2024-01-04,10.8,11,10\n", "row 5: expected 5 fields, got 4"),
@@ -150,6 +159,38 @@ def test_a_csv_that_breaks_the_format_is_refused(
     err = capsys.readouterr().err
     assert f"{tmp_path / 'XYZ.csv'}, {message}" in err
     assert not (tmp_path / "data").exists()  # nothing is stored
+
+
+# What yf.Ticker("XYZ").history() writes, whose prices are adjusted, across a clock change
+HISTORY = """Date,Open,High,Low,Close,Volume,Dividends,Stock Splits,Capital Gains
+2024-03-07 00:00:00-05:00,10.0,11.0,9.0,10.5,1003200,0.0,0.0,0.0
+2024-03-08 00:00:00-05:00,10.5,11.0,10.0,10.8,480500,0.25,0.0,0.0
+2024-03-11 00:00:00-04:00,10.8,11.2,10.6,11.0,201300,0.0,2.0,0.0
+"""
+# Prices as traded with their adjusted close, half of it before a dividend and a split
+ADJUSTED = """date,OPEN,High,low,Close,Adj Close,Volume
+2024-03-07,20,22,18,21,10.5,100
+2024-03-08,10.5,11,10,10.8,10.8,100
+2024-03-11,10.8,11.2,10.6,11,11,100
+"""
+
+
+@pytest.mark.parametrize("text", [HISTORY, ADJUSTED, ADJUSTED.replace("Adj Close", "adj_close")])
+def test_files_of_yfinance_and_files_with_an_adjusted_close_import_as_they_are(
+    tmp_path: Path, text: str
+) -> None:
+    assert _import(tmp_path, "XYZ.csv", text) == 0
+    prices = load_prices(connect(raw_dir(tmp_path / "data")), ["XYZ"])
+    dates = pd.DatetimeIndex(prices.close.index)
+    assert dates.strftime("%Y-%m-%d").tolist() == ["2024-03-07", "2024-03-08", "2024-03-11"]
+    assert prices.high is not None and prices.low is not None
+    columns = [f["XYZ"].tolist() for f in (prices.open, prices.high, prices.low, prices.close)]
+    assert columns == [
+        [10.0, 10.5, 10.8],
+        [11.0, 11.0, 11.2],
+        [9.0, 10.0, 10.6],
+        [10.5, 10.8, 11.0],
+    ]
 
 
 def test_csv_prices_pass_the_quality_checks(
