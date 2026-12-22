@@ -12,7 +12,7 @@ These searches and tests were registered before any strategy was run on their da
 
 ## Test your strategy
 
-Needs Python 3.12 or later. The latest release, 0.2.0, has no tag yet, so this installs main, then fetches and imports synthetic prices to try it on:
+Needs Python 3.12 or later. This installs the main branch, then fetches and imports synthetic prices to try it on. The examples need backtest-lab 0.2.0 or later:
 
 ```bash
 pip install "git+https://github.com/sHyanorn/backtest-lab"

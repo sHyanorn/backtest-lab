@@ -4,57 +4,39 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ## [Unreleased]
 
-### Changed
+## [0.2.0] - 2026-12-23
 
-- A row of weights that is NaN in every column, after the first full row, holds the shares, so weights set on month ends only trade once a month, where 0.1.0 and 0.2.0 went flat for every such row without a word. A row with some NaN and the rows before the first full one stay flat. Write 0 to be flat. Grids whose weights have such rows must be run again, since a ledger of earlier sweeps mixes the two rules. The registered strategies have none and give the results they gave. A walk-forward window that starts between two rebalances takes over the positions of its own setting (D066)
-- `run_grid` warns before it runs when its trials will share fewer days than the 1,512 a report needs, where `build_report` said so once every trial had run (D064)
-- An install of main reports version 0.3.0.dev0, where it reported 0.2.0 though it holds changes 0.2.0 lacks
-- Macro series come from the sources FRED republishes, which need no key: DGS3MO, DGS10 and DFF from the Federal Reserve Board's H.15 download, and CPIAUCSL and UNRATE from version 1 of the BLS API, with FRED's values and publication dates (D062, D063)
-- A backtest with orders steps day by day only through the days on which an order acts, with the same results, so a grid with orders takes 1.0 to 2.4 times as long as without, where it took 6.5 to 11 times (D061)
-
-### Added
-
-- Limit and stop orders: a strategy's `orders` method returns `Orders(limit=..., stop=...)`, prices at which the targets of each close fill inside the next bar or leave the position as it is; a limit and a stop on one target are a bracket. Searches, walk-forward analysis, the post hoc analysis and the API's backtests use them, and `Prices` has `high` and `low` (D057)
-- Stop-loss and take-profit: `Orders(stop_loss=..., take_profit=...)` exits a position at a distance from its entry price, at the open when the open is through it, after which the ticker stays flat until its target is zero or on the other side (D065)
-- `Result.trades`, a table with a row per trade: ticker, direction, entry and exit date and price, days held, return and profit after costs, and why it ended, with the trades that open and close on one day; `Result.at_close` has the weights at each close (D067)
-- A CSV import takes the files yfinance's `Ticker.history()` writes and files with an `Adj Close` column as they are, adjusting the prices by it: names in any case, dates with a time of 00:00 and a zone. `yf.download`'s header over two rows, a time other than 00:00, and prices that move by a split's ratio on its day are refused with a message that says what to change (D050)
-- The release workflow also starts by hand on GitHub's Actions page: on main it releases the version of this file's newest section and makes its tag, once CI is green on that commit; on another branch it checks and builds the same and publishes nothing (D068)
-
-### Fixed
-
-- `Ledger.load` and `Trials.load` take the class of a strategy outside the registry, so its saved trials can be reported again, and refuse a class of another name; without the class, the report stopped with "unknown strategy" and did not say what to pass (D055)
-- Python exits after a search is cancelled or interrupted, where it could wait forever at exit once a worker was terminated while it sent a result (D017)
-- `run_grid` stops before any trial runs when its first or last setting gives other weights or order prices at a close once the data end there, checking up to 20 closes where they change and naming the earliest of those that differs, where a strategy outside the registry that read later prices got a report as if it did not (D064)
-- A CSV import of a file named for a ticker that `data.update` fetches, such as `SPY.csv`, gives a warning that the next update replaces its prices with Yahoo's, where it gave none (D050)
-- A CSV import gives a gap warning for each trading day of the prices already stored on which a file has no bar, and with none stored for each weekday in a run of three or more without one, as a gap of that file alone, where a single file missing up to 21 trading days gave none (D050)
-- `data.update.run` sends its BLS queries again when it runs a second time in one process, as in a notebook, where it reused the answers and failures of the first run (D063)
-- A BLS query of 10 past years that answers a series with no rows fails, naming the series and the years, where the update dropped those years from the series and reported success (D063)
-- `validation.demo` and `validation.posthoc` need `--out`, where they wrote to `results/demo` and `results/posthoc` by default and so over the registered and quoted results (D032)
-- `data.update --csv` prints every warning with the errors, naming the check, the ticker and the date, where it printed only the count of warnings, so an unadjusted split's jump went unseen (D050)
-- A CSV import stores no file if any file has an error or cannot be written, where it stored files that failed a check of D011; a file that ends before the others gives a warning; nan and inf are refused as an empty field is, and a missing file, or a field over the csv module's 131072 characters, is named with its file where a traceback was printed (D050)
-- A macro series fails at once, naming the series and the host, when its download answers 403 or the BLS API answers that its daily limit is reached, and the update carries on with the other series; other errors are retried for 30 s, a BLS query once in a run, and requests name the project in their user agent (D058, D062, D063)
-
-## [0.2.0] - 2026-12-19
-
-Changes since 0.1.0.
-
-### Added
-
-- Cash at the 3-month Treasury rate of each day: `MarketData.with_cash_rate` and the `cash_rate` of a backtest or sweep request take a daily rate or `"DGS3MO"`, with which each night earns the newest yield published by its close; `Prices.cash_rate` also takes one rate per price date (0fe1b75; D052)
-- A release page for each version tag, with this file's section as its notes and the wheel and source archive attached (e506351)
-- Shorts pay a borrow fee, 25 bps a year by default (D'Avolio, 2002): `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` take one rate or a rate for each ticker shorted, and the sweep form has a field for it. Each night's fee is `Result.borrow`, a backtest through the API reports `annual_borrow` and the dashboard states the rate (e85ab98; D056)
-- `run_grid(..., ledger=Ledger(path))` records each grid's trials, and a report counts every other grid in the ledger, so a library user's deflated Sharpe ratio and PBO count all the grids of a study; a grid run again counts once while its returns repeat, and `Ledger.load` reloads one (72a72ae, dde44c0; D055)
+Changes since 0.1.0. Those under Changed can alter your results or stop code and commands that worked with 0.1.0.
 
 ### Changed
 
-- `trials.json` and reports record the cash rate and the dashboard states what cash earned; files written before record no rate and read as 0. A report refuses data whose cash rate differs from its trials', and a sweep's report counts earlier sweeps that differ only in the rate as other trials (0fe1b75; D052)
-- The PBO and DSR summaries always say what N covers: this sweep alone without a ledger, or each other sweep counted, and name the sweeps that share too few days and those whose deleted results could have counted. Through the API too, a configuration run again counts once only when its returns are bit-identical on the dates both cover. `build_report` takes `others`, an `OtherSweeps`, in place of `earlier`. The API keeps a sweep's row when its directory is deleted, and its report endpoint answers 404 (72a72ae, dde44c0; D055)
-- Every short strategy returns less than in 0.1.0, which charged no borrow fee. `trials.json`, ledger lines and reports record the rate, and reports have `schema_version` 1.3; anything written before reads as 0, and another rate is another configuration. The registered studies set it to 0 (e85ab98; D056)
-- Needs Python 3.12 or later, where 0.1.0 needed 3.14, and PSR and DSR give the same digits on every supported version of one platform; CI runs the lint, the tests and the notebook check on 3.12, 3.13 and 3.14, and the release installs the wheel on each (e8c397f, e873c2e, f32dadd; D054)
+- Shorts pay a borrow fee, 25 bps a year by default (D'Avolio, 2002), so every short strategy returns less than in 0.1.0; pass `Costs(borrow_bps=0)` for the results of 0.1.0. `borrow_bps` takes one rate or a rate for each ticker shorted, in `Costs`, in a request's `costs` and in the sweep form. `Result.borrow` is each night's fee, and a backtest through the API reports `annual_borrow` (e85ab98; D056)
+- A row of weights that is NaN in every column, after the first full row, holds the shares, so weights set on month ends only trade once a month, where 0.1.0 went flat for every such row without a word. Write 0 to be flat, and run searches again whose weights have such rows. A row with some NaN and the rows before the first full one stay flat, and the built-in strategies have no such row. A walk-forward window that starts between two rebalances takes over the positions of its own setting (272ba85, 621b708, f92aed6, 0a5b899; D066)
+- `run_grid` stops before any trial runs when its first or last setting gives other weights at a close once the data end there, at up to 20 closes where they change, since such a strategy reads later prices; 0.1.0 gave it a report as if it did not. A strategy must therefore give the same weights each time it runs on the same data (8a6a10c, 0182ca5; D064)
+- `build_report` takes `others`, an `OtherSweeps`, in place of `earlier`. With a `Ledger` (below) leave it out: the report counts the ledger's other grids by itself (72a72ae, dde44c0; D055)
+- `validation.demo` and `validation.posthoc` need `--out`, where they wrote to `results/demo` and `results/posthoc` by default and so over the registered and quoted results (05f3804, 2fd368b; D032)
+- A CSV import stores no file if any of its files has an error, where it stored those that failed a price check, and nan and inf are refused as an empty field is. Correct the file it names, or leave it out (bcde55d, 1dcc526, 2af383b; D050)
+- `trials.json` and reports record the cash rate and the borrow rate, and reports have `schema_version` 1.3. Files of 0.1.0 load and read as 0 for both. A report refuses data whose cash rate differs from its trials', and sweeps that differ only in one of these rates count as other trials (0fe1b75, e85ab98; D052, D056)
+- The PBO and DSR summaries always say what N covers: this sweep alone, or each other sweep counted, with those that share too few days and those whose results were deleted. In the API a configuration run again counts once only when its returns are bit-identical on the dates both cover, and the report of a sweep whose results were deleted answers 404 (72a72ae, dde44c0; D055)
+- Macro series come from the sources FRED republishes, without a key and with FRED's values and publication dates: DGS3MO, DGS10 and DFF from the Federal Reserve Board's H.15 download, CPIAUCSL and UNRATE from version 1 of the BLS API, whose daily limit allows about two updates. A series whose host refuses the download fails at once, naming the host, and the others go on (447af3f, a0bc99c, e00d8f5; D062, D063)
+
+### Added
+
+- Limit and stop orders: a strategy's `orders` method returns `Orders(limit=..., stop=...)`, prices at which the targets of each close fill inside the next bar or leave the position as it is; a limit and a stop on one target are a bracket. `Orders(stop_loss=..., take_profit=...)` exits a position at a distance from its entry price, after which the ticker stays flat until its target is zero or on the other side. Searches, walk-forward analysis, the post hoc analysis and the API's backtests use them, and `Prices` has `high` and `low` (99b00d7, 747941c, 3b7e53a; D057, D061, D065)
+- `run_strategy` runs one setting of a strategy, and `Result.trades` is a table with a row per trade: ticker, direction, entry and exit date and price, days held, return and profit after costs, and why it ended; `Result.at_close` has the weights at each close (99b00d7, 14dd306; D067)
+- `run_grid(..., ledger=Ledger(path))` records each grid's trials, and a report counts every other grid in the ledger, so your deflated Sharpe ratio and PBO count all the grids of a study; a grid run again counts once while its returns repeat, and `Ledger.load` reloads one (72a72ae, dde44c0, 6e5cd26; D055)
+- Cash at the 3-month Treasury rate of each day: `MarketData.with_cash_rate` and the `cash_rate` of a backtest or sweep request take a daily rate or `"DGS3MO"`, with which each night earns the newest yield published by its close; `Prices.cash_rate` also takes one rate per price date, and the dashboard states what cash earned (0fe1b75; D052)
+- A CSV import takes the files yfinance's `Ticker.history()` writes and files with an `Adj Close` column as they are, adjusting the prices by it. `yf.download`'s header over two rows, a time other than 00:00, and prices that move by a split's ratio on its day are refused with a message that says what to change (6a90c87, df091ff; D050)
+- Python 3.12 and 3.13, where 0.1.0 needed 3.14; PSR and DSR give the same digits on every supported version of one platform (e8c397f, e873c2e, f32dadd; D054)
+- `run_grid` warns before it runs when its trials will share fewer days than the 1,512 a report needs, where `build_report` said so once every trial had run (563ace2; D064)
+- A release page for each version, with this file's section as its notes and the wheel and source archive attached (e506351; D068)
 
 ### Fixed
 
 - `run_grid` runs a strategy class that worker processes cannot load, such as one defined in a notebook or with `python -c`, in the calling process and warns that it does; 0.1.0 stopped with BrokenProcessPool unless `processes=1` was passed (af377f4; D053)
+- `Trials.load` takes the class of a strategy outside the registry, so its saved trials can be reported again, and refuses a class of another name; the report stopped with "unknown strategy" (6e5cd26; D055)
+- Python exits after a search is cancelled or interrupted, where it could wait forever at exit once a worker was terminated while it sent a result (f52eadb; D017)
+- `data.update --csv` prints every warning with the errors, naming the check, the ticker and the date, where it printed only the count of warnings, so an unadjusted split's jump went unseen. It now also warns of the trading days a file misses, of a file that ends before the others, and that the next `data.update` replaces the prices of a file named for a ticker it fetches, such as `SPY.csv` (df1a4df, f7ea55a, 2e9e9d8, 80c9bf1, 9db63f7; D050)
 
 ## [0.1.0] - 2026-12-18
 
