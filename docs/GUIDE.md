@@ -7,7 +7,7 @@ The reference for testing a strategy of your own, in the order of use. It builds
 `python -m backtest_lab.data.update --csv FILE...` stores each file's bars in `data/` under the ticker its name gives: `XYZ.csv` is XYZ.
 
 - Files written by yfinance's `Ticker.history()` with its default settings have the format.
-- Any other needs the columns date, open, high, low, close and optionally volume, in any order and case, then one row per trading day, oldest first, with the date as YYYY-MM-DD.
+- Any other needs the columns date, open, high, low, close and optionally volume, in any order and case, then one row per trading day, oldest first, with the date as YYYY-MM-DD and plain numbers, without currency signs or thousands separators. Beyond these, `Adj Close` and yfinance's dividend and split columns, a column is refused.
 - Prices must be adjusted for splits and dividends, or come with an `Adj Close` column to adjust them by.
 
 The import runs the quality checks of fetched prices, prints each warning and error with its ticker and date, and stores nothing if a file has an error (D050).
@@ -20,7 +20,7 @@ The README shows the shape of a strategy (D049). A weight is a fraction of the c
 
 After the first full row of weights, a row empty in every column holds the shares, so a monthly rebalance sets its targets on the first close of each month alone (D066). Write 0 to be flat.
 
-Strategies do not see their fills: targets and order prices come from the data alone.
+Strategies do not see their fills: targets and order prices come from the data alone, which are the daily open, high, low and close and the macro series, without volume.
 
 ## Orders
 
@@ -87,7 +87,7 @@ A row of `result.trades` runs from the fill that opens a position to the one tha
 `Costs(fee_bps=1, slippage_bps=5, borrow_bps=25)` are the defaults. Fees and slippage are per side.
 
 - **Shorts** pay 25 bps a year on their value, the cost to borrow D'Avolio (2002) finds across a lender's loans. `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` set one rate, or a rate for each ticker shorted. The registered studies pay none (D056).
-- **Cash** earns nothing (D015). `MarketData.with_cash_rate` and a sweep's `cash_rate` set a daily rate, or with `"DGS3MO"` the 3-month Treasury rate of each day, which reports record (D051, D052).
+- **Cash** earns nothing (D015). `MarketData.with_cash_rate` and a sweep's `cash_rate` set a daily rate, or with `"DGS3MO"` the 3-month Treasury rate of each day, which reports record (D051, D052). That needs the series in the data: run `data.update` without `--csv` once, then use `MarketData(load_prices(con, ["XYZ"]), {"DGS3MO": macro_series(con, "DGS3MO")})` with `con = connect(Path("data/raw"))`, all three from `backtest_lab.data.store`.
 
 ## The look-ahead check
 

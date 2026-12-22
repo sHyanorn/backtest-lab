@@ -100,7 +100,7 @@ mean_difference: p-value 1.000
 ```
 
 - **The verdict** is the worst of eight checks: pass, borderline or fail. A pass, on every check, says that the winner's Sharpe ratio is above zero and unlikely to be a product of the search alone.
-- **The p-values** test the whole grid against buy and hold, in Sharpe ratio and in mean return. At 0.05 or less, some setting beats it, with the size of the grid allowed for. The 1.000 here says that no setting is even ahead of it.
+- **The p-values** test the whole grid against buy and hold, in Sharpe ratio and in mean return. At 0.05 or less, there is evidence that some setting beats it, with the size of this grid allowed for, but not your other grids or the use of two criteria. The 1.000 here says that no setting is even ahead of it.
 - **The ledger** keeps every grid you run, and a report counts all of them on the same dates. Keep one ledger per study.
 
 | Check | What it asks |
@@ -141,6 +141,7 @@ Three searches on SPY from 1993 to October 2026:
 
 - Returns are net of 1 bp fees and 5 bps slippage per side, with no borrow fee on shorts, and Sharpe ratios are annualized.
 - The moving average has a higher Sharpe ratio than buy and hold because its volatility is lower (12.5% against 18.7%), and its CAGR is lower too (9.7% against 10.8%).
+- Both searches mainly found that long only beats long/short on SPY. Among the long-only settings, picking the best is [not shown to beat picking at random](docs/DEMO.md#long-only-against-longshort): their PBO, computed after the results were known, is 0.42 and 0.72.
 - One of the control's six failures, parameter sensitivity, is uninformative, since neighbouring seeds are unrelated.
 
 ![The dashboard for the moving-average search: a borderline verdict with one borderline check out of eight, a separate table against SPY buy and hold, and equity on a log scale with drawdown below it from 1994 to 2026.](docs/images/dashboard.png)
@@ -149,7 +150,7 @@ Three searches on SPY from 1993 to October 2026:
 
 On the US market from 1926 to 1993, no setting of either grid is shown to beat buy and hold in Sharpe ratio or in mean return after correcting for the grids and for the 4 families (smallest Holm-adjusted p 1.0). On the eight ETFs, no setting of either grid is shown to beat buy and hold in Sharpe ratio or in mean return after correcting for the grids and for the 32 families (smallest Holm-adjusted p 0.928).
 
-The grids are those of the moving-average and momentum searches, on samples they never saw. A family is one sample, one grid and one criterion, and Holm's method corrects for testing several. Small true differences are unlikely to be found: as a rough guide, a finding needs an annualized Sharpe ratio higher by about 0.25 to 0.28 on the US market and 0.45 to 0.55 on an ETF.
+The grids are those of the moving-average and momentum searches, on samples they never saw. A family is one sample, one grid and one criterion, and Holm's method corrects for testing several. Small true differences are unlikely to be found: as a rough guide for a long-only setting, a finding needs an annualized Sharpe ratio higher by about 0.25 to 0.28 on the US market and 0.45 to 0.55 on an ETF.
 
 [docs/DEMO.md](docs/DEMO.md) has every check and family, the samples and costs, and the analyses made after the results were known, labelled post hoc.
 
@@ -169,7 +170,7 @@ cd web && npm ci && npm test && npm run build && npx playwright install chromium
 ## Limits
 
 - **A pass is no proof of timing ability.** In a market that rose over the sample, a long-only setting with no timing ability often comes out borderline or passing. No check compares it with buy and hold; only the p-values do.
-- **It needs six years of prices and ten independent settings.** A report needs 1,512 trading days that all settings share. PBO and DSR cannot pass with fewer than 10 effectively independent settings, and the 19 averages above count as about 3.
+- **A report needs six years of prices, and a pass ten independent settings.** The six years are 1,512 trading days that all settings share. PBO and DSR cannot pass with fewer than 10 effectively independent settings, and the 19 averages above count as about 3.
 - **The look-ahead check is partial.** A search stops when its first or last setting reads later prices at one of up to 20 closes. A look-ahead that shows only elsewhere [passes](docs/GUIDE.md#the-look-ahead-check).
 - **Cash earns nothing and shorts pay 25 bps a year** unless you [set other rates](docs/GUIDE.md#costs-borrow-fee-and-cash).
 - **The fetched data know the future in two ways.** The individual stocks were chosen because they exist today, which is [survivorship bias](docs/DECISIONS.md#d009-instrument-universe), and macro data is the [latest revised vintage](docs/DECISIONS.md#d010-macro-publication-lag-and-revisions).
