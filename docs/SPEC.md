@@ -113,4 +113,5 @@ Parameter searches run in parallel across multiple processes; job state is kept 
 - Public dashboard on GitHub Pages
 - Demo notebook: tells the story from Section 3
 - `docs/METHODS.md` methods documentation
-- English README: one-line summary, dashboard screenshot, core story, methods table
+- English README: one-line summary, how to test a strategy, table of the checks, results, dashboard screenshot
+- `docs/GUIDE.md`: the reference for testing a strategy of your own

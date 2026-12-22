@@ -1,4 +1,4 @@
-"""README's examples run as written and print what it shows."""
+"""The examples of README and docs/GUIDE.md run as written and print what they show."""
 
 import os
 import re
@@ -10,11 +10,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
+GUIDE = (ROOT / "docs" / "GUIDE.md").read_text(encoding="utf-8")
 
 
-def _block(language: str, containing: str) -> str:
-    """README's one code block in `language` that holds `containing`."""
-    blocks = re.findall(rf"^```{language}\n(.*?)^```$", README, re.DOTALL | re.MULTILINE)
+def _block(document: str, language: str, containing: str) -> str:
+    """The document's one code block in `language` that holds `containing`."""
+    blocks = re.findall(rf"^```{language}\n(.*?)^```$", document, re.DOTALL | re.MULTILINE)
     (block,) = [b for b in blocks if containing in b]
     return str(block)
 
@@ -22,26 +23,36 @@ def _block(language: str, containing: str) -> str:
 def _python(args: list[str], cwd: Path) -> str:
     env = {**os.environ, "MPLBACKEND": "Agg"}
     done = subprocess.run(
-        [sys.executable, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=300
+        [sys.executable, *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=300,
     )
     assert done.returncode == 0 and "UserWarning" not in done.stderr, done.stderr
     return done.stdout
 
 
-def test_the_examples_of_a_backtest_and_a_search_run_as_the_readme_shows(tmp_path: Path) -> None:
-    prices = Path("tests", "data", "XYZ.csv")
-    (tmp_path / prices.parent).mkdir(parents=True)
-    shutil.copy(ROOT / prices, tmp_path / prices)
-    command = shlex.split(_block("bash", "--csv"), comments=True)
-    assert command[:3] == ["uv", "run", "python"]
-    _python(command[3:], tmp_path)
+def test_the_examples_run_as_the_readme_and_the_guide_show(tmp_path: Path) -> None:
+    def run(name: str, document: str, containing: str) -> str:
+        code = _block(document, "python", containing)
+        (tmp_path / name).write_text(code, encoding="utf-8")
+        return _python([name], tmp_path)
 
-    code = _block("python", "class AboveAverage")
-    (tmp_path / "above_average.py").write_text(code, encoding="utf-8")
-    assert _python(["above_average.py"], tmp_path) == _block("text", "cagr")
+    _, download, load = _block(README, "bash", "--csv").splitlines()
+    shutil.copy(ROOT / download.split("/main/")[1], tmp_path)
+    command = shlex.split(load, comments=True)
+    assert command[0] == "python"
+    _python(command[1:], tmp_path)
+
+    assert run("above_average.py", README, "class AboveAverage") == _block(README, "text", "cagr")
+    assert run("search.py", README, "run_grid(") == _block(README, "text", "p-value")
+
+    assert run("with_stop.py", GUIDE, "class WithStop") == _block(GUIDE, "text", "cagr")
     assert (tmp_path / "equity.png").stat().st_size > 0
 
-    (tmp_path / "search.py").write_text(_block("python", "run_grid("), encoding="utf-8")
-    summary, *tests = _python(["search.py"], tmp_path).splitlines()
-    assert "of 8 checks" in summary
-    assert [t.split(":")[0] for t in tests] == ["sharpe_difference", "mean_difference"]
+    checks = run("checks.py", GUIDE, "report.checks").splitlines(keepends=True)
+    assert len(checks) == 8
+    assert "".join(checks[:2]) == _block(GUIDE, "text", "Holdout split")
+    assert (tmp_path / "report.json").stat().st_size > 0

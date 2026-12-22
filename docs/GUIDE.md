@@ -1,0 +1,137 @@
+# Guide
+
+The reference for testing a strategy of your own, in the order of use. It builds on `above_average.py` and `search.py` from the [README](../README.md#test-your-strategy); a D number names an entry of the [decision log](DECISIONS.md).
+
+## Prices from a CSV file
+
+`python -m backtest_lab.data.update --csv FILE...` stores each file's bars in `data/` under the ticker its name gives: `XYZ.csv` is XYZ.
+
+- Files written by yfinance's `Ticker.history()` with its default settings have the format.
+- Any other needs the columns date, open, high, low, close and optionally volume, in any order and case, then one row per trading day, oldest first, with the date as YYYY-MM-DD.
+- Prices must be adjusted for splits and dividends, or come with an `Adj Close` column to adjust them by.
+
+The import runs the quality checks of fetched prices, prints each warning and error with its ticker and date, and stores nothing if a file has an error (D050).
+
+Without `--csv`, `data.update` fetches Yahoo's prices for the nine ETFs and six stocks of D009, and macro data. Run it twice a day at most: BLS answers about 25 queries a day from one address, and a run asks 8 (9 from 2027). It replaces a ticker it fetches, such as SPY, with Yahoo's prices, even one you imported. Nothing in `data/` is committed. A running API offers new tickers after a restart.
+
+## Weights
+
+The README shows the shape of a strategy (D049). A weight is a fraction of the capital, a negative one is a short, and the sizes in a row add up to 1 at most (D015).
+
+After the first full row of weights, a row empty in every column holds the shares, so a monthly rebalance sets its targets on the first close of each month alone (D066). Write 0 to be flat.
+
+Strategies do not see their fills: targets and order prices come from the data alone.
+
+## Orders
+
+An `orders` method beside `weights` returns an `Orders` with any of four frames, one row per close:
+
+| Field | Value | Effect on the next day |
+|---|---|---|
+| `limit`, `stop` | a price | that close's target fills at this price, or expires (D057) |
+| `stop_loss`, `take_profit` | a fraction of the entry price | the position exits at this distance from its entry (D065) |
+
+Order prices, like signals, are multiples of adjusted prices. Each row covers the next day only, so a stop-loss that always holds needs a value in every row. After such an exit the ticker stays flat until its target is zero or on the other side.
+
+Distances are measured from an entry's fill on total-return adjusted prices, so a dividend never triggers one. The flag that keeps a ticker flat after an exit, and each position's entry price, carry across days with NaN distances and across walk-forward folds, except into a fold that takes over its setting's positions: another can start flat after an exit in the fold before, even if its trial sets no distances (D065).
+
+Save this as `with_stop.py` beside `above_average.py`:
+
+```python
+from dataclasses import dataclass
+
+import pandas as pd
+
+from above_average import AboveAverage, data
+from backtest_lab.engine.backtest import Costs, Orders
+from backtest_lab.engine.metrics import summarize
+from backtest_lab.strategies import MarketData, check_no_lookahead, run_strategy
+
+
+@dataclass(frozen=True)
+class WithStop(AboveAverage):
+    """AboveAverage with a stop-loss under the entry."""
+
+    stop: float = 0.03
+
+    def orders(self, data: MarketData) -> Orders:
+        return Orders(stop_loss=data.prices.close[[self.ticker]] * 0 + self.stop)  # every row
+
+
+if __name__ == "__main__":
+    check_no_lookahead(WithStop(), data)  # an error if a close's weights read later prices
+    result = run_strategy(WithStop(), data, Costs())
+    metrics = pd.DataFrame([summarize(result.returns[result.start :])])
+    for table in (metrics, result.trades.tail(3)):
+        print(table.to_string(index=False, float_format="%.3f"))
+    (1 + result.returns).cumprod().plot().figure.savefig("equity.png")  # pip install matplotlib
+```
+
+It draws the equity curve in `equity.png` and prints:
+
+```text
+ cagr  annual_volatility  sharpe  sortino  max_drawdown  calmar
+0.032              0.120   0.322    0.471        -0.206   0.155
+ticker direction      entry  entry_price       exit  exit_price  days  return  profit      reason
+   XYZ      long 2025-03-07      218.270 2025-03-10     217.070     1  -0.007  -0.009      signal
+   XYZ      long 2025-03-11      221.400 2025-03-19     214.758     6  -0.031  -0.040        stop
+   XYZ      long 2025-08-22      181.010 2025-09-01     183.310     6   0.012   0.015 end of data
+```
+
+## The table of trades
+
+A row of `result.trades` runs from the fill that opens a position to the one that closes or turns it. Its return, over the value bought, and its profit, over the starting capital, are after costs (D067).
+
+## Costs, borrow fee and cash
+
+`Costs(fee_bps=1, slippage_bps=5, borrow_bps=25)` are the defaults. Fees and slippage are per side.
+
+- **Shorts** pay 25 bps a year on their value, the cost to borrow D'Avolio (2002) finds across a lender's loans. `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` set one rate, or a rate for each ticker shorted. The registered studies pay none (D056).
+- **Cash** earns nothing (D015). `MarketData.with_cash_rate` and a sweep's `cash_rate` set a daily rate, or with `"DGS3MO"` the 3-month Treasury rate of each day, which reports record (D051, D052).
+
+## The look-ahead check
+
+`check_no_lookahead` recomputes the weights and order prices of up to 20 closes on the data known then, and raises an error if any differ. `run_grid` puts the grid's first and last settings through it before any trial runs. A look-ahead that shows only in other settings or at other closes passes, and a strategy whose numbers depend on how many rows it gets fails (D064).
+
+## Searches
+
+**Days.** `run_grid` warns before it runs when the grid leaves fewer days than a report needs, 1,512 that all its settings share (D064).
+
+**Notebooks.** Worker processes import the strategy's class from a file, so one defined in a notebook runs its trials in the calling process, with a warning (D053).
+
+**The ledger.** The deflated Sharpe ratio and PBO account for every grid run in the ledger on the same dates. Without a ledger, a report counts its own grid and says so (D055). The dashboard's sweeps count earlier sweeps on the same data in the same way (D048).
+
+- A grid run again counts once while its returns repeat, and again once a change to the code changes them.
+- `ledger.load(id)` reloads a grid for another report. It knows the strategy by name only, so a class of your own must be put back, as [below](#the-report).
+- Deleting a grid's directory keeps its line in `ledger/sweeps.jsonl`, so later reports name the trials they may no longer count.
+
+**Speed.** Runs with stop-loss or take-profit distances are slower, since the days after an exit are stepped one by one, and so are the days that hold shares over empty rows in a run with any orders: 20 tickers rebalanced monthly over 8,500 days take about 0.5 s with a stop-loss and 0.03 s without orders (D066).
+
+## The report
+
+Each check has a title, a verdict and a sentence with its numbers. The verdicts `green`, `yellow` and `red` are pass, borderline and fail, and `not_assessable` marks a check with too few independent settings, which counts as borderline. Once `search.py` has run, save this as `checks.py` and run it:
+
+```python
+from dataclasses import replace
+from pathlib import Path
+
+from above_average import AboveAverage, data
+from backtest_lab.validation.ledger import Ledger
+from backtest_lab.validation.report import build_report
+
+if __name__ == "__main__":
+    trials = replace(Ledger(Path("ledger")).load("1"), strategy=AboveAverage)
+    report = build_report(trials, data, "XYZ")
+    for _, check in report.checks:
+        print(f"{check.title}: {check.verdict}. {check.summary}")
+    Path("report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
+```
+
+Its first two lines:
+
+```text
+Holdout split: red. Picked on the first 70% of the history, the best setting's Sharpe ratio went from 0.67 to -0.02 over the remaining 2.1 years.
+Walk-forward analysis: red. Re-picking the best setting every 252 days on the previous 1260 days and trading it on the next period, it kept -34% of the in-sample return rate; the out-of-sample Sharpe ratio was -0.26.
+```
+
+The report also compares the selected setting with buy and hold as descriptive figures, outside the verdict; the p-values of `compare` are the test ([METHODS.md](METHODS.md#8-data-snooping-tests-against-a-benchmark-reality-check-spa-and-stepm)). [REPORT.md](REPORT.md) describes every field of `report.json` and each verdict's thresholds.

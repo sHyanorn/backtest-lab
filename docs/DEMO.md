@@ -29,6 +29,8 @@ The configuration (D021) and the verdict thresholds (D022) were fixed before the
 | Minimum backtest length | green | green | red |
 | Parameter sensitivity | green | green | red |
 
+The momentum search is a simplified time-series momentum: fully long after a positive trailing total return and short or flat after a negative one, decided every day, without the volatility scaling, excess returns and monthly rebalancing of Moskowitz, Ooi & Pedersen (2012).
+
 The random-signal PBO of 0.299 sits just below the red line of 0.30; about one search in ten with no skill scores 0.30 or less (D022). The registered summary sentences round percentages to whole numbers, so the moving-average deflated Sharpe ratio of 0.945 reads 95% and both probabilistic Sharpe ratios, just under 1, read 100%. Reports built since D042 do not round a figure onto or across a verdict threshold.
 
 ### Tests against buy and hold
@@ -114,6 +116,7 @@ Reading of these results:
 - On (ii) the Sharpe p-values rise with costs, from 0.0591 (moving average) and 0.0442 (momentum) at 0 bps to 0.6826 and 1.0 at 84 bps. The momentum value at 0 bps is the only one among (ii)'s variants at or below 0.05, before any correction for the 4 families; a run without costs is not tradable and decides nothing.
 - Every setting of both grids has a lower mean return than buy and hold over (ii)'s days at each cost tested, and from 1960 every setting is behind buy and hold in both Sharpe ratio and mean return. Before 1960 the best Sharpe differences are 0.15 and 0.12.
 - The smallest p-value of (iii) before Holm, 0.029 (SHY, momentum, Sharpe ratio), is the only one at or below 0.05 among its 32 families; Holm multiplies it by 32, to 0.928. It is 0.0233 at L = 5, 0.0484 at L = 20 and 0.0918 at L = 50. In 12 of the 16 mean-return families of (iii), no setting is ahead of buy and hold.
+- Interpretation: the best settings' annualized Sharpe differences, 0.07 on the US market and at most 0.26 on an ETF (SHY, momentum), are below the sizes D043 estimated a finding needs.
 - D021's selected settings have no SPA consistent p-value below 0.1465 (EFA, moving average, Sharpe ratio), and every one of their mean-return p-values is 1.0.
 
 ## Post hoc analysis
@@ -143,7 +146,9 @@ Each grid has an `allow_short` axis (`results/posthoc/long_only.json`).
 | PBO, whole grid (registered) | 0.05 | 0.12 |
 | PBO, long-only half | 0.42 (64 settings) | 0.72 (17 settings) |
 
-The in-sample winner is long-only in nearly every split and the long/short half has lower Sharpe ratios, so the winner ranks in the top half out of sample and the whole-grid PBO is low. Within the long-only half, picking the winner is not shown to beat chance. The best long-only setting has a deflated Sharpe ratio of about 1.00 within that half, with 10.5 and 3.8 effectively independent settings by the average-correlation estimate, the only one computed for the halves. The momentum half is below the floor of 10 independent trials, so its figure would get no verdict, and the moving-average half is barely above it. Counting every setting of the grid, the registered deflated Sharpe ratios of the same two settings are 0.945 and 0.988.
+For both real strategies, the main finding of the search is that long only beats long/short on SPY, which keeps their registered PBO well below 0.5. Within the long-only settings, picking the best is not shown to beat picking at random: PBO is 0.42 and 0.72, where searches with no skill averaged 0.488 with a standard deviation of 0.153 in the calibration of D022, which used 100 trials.
+
+The in-sample winner is long-only in nearly every split and the long/short half has lower Sharpe ratios, so the winner ranks in the top half out of sample and the whole-grid PBO is low. The best long-only setting has a deflated Sharpe ratio of about 1.00 within that half, with 10.5 and 3.8 effectively independent settings by the average-correlation estimate, the only one computed for the halves. The momentum half is below the floor of 10 independent trials, so its figure would get no verdict, and the moving-average half is barely above it. Counting every setting of the grid, the registered deflated Sharpe ratios of the same two settings are 0.945 and 0.988.
 
 ### Independent trials
 
