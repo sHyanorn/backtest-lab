@@ -265,12 +265,13 @@ def run(
 
     With `orders`, a target trades at the price where its order fills inside the next bar,
     or not at all (D057), and a position exits at its stop-loss or take-profit (D065). With
-    orders, days that hold shares by an empty row are stepped one by one, about 0.06 ms each
-    with 20 tickers, so prefer daily targets there when speed matters (D066).
+    orders, the days an empty row holds shares are stepped one by one, so 20 tickers
+    rebalanced monthly take about 5 times as long as with daily targets (D066).
     """
     check_frames(weights, orders, prices)
-    valid = weights.notna().all(axis=1).to_numpy()
-    holds = weights.isna().all(axis=1).to_numpy() & np.logical_or.accumulate(valid)
+    empty = weights.isna().to_numpy()
+    valid = ~empty.any(axis=1)
+    holds = empty.all(axis=1) & np.logical_or.accumulate(valid)
     keeps = np.append(False, holds[:-1])  # days that keep their shares, from the row before
     tickers = prices.close.columns
     w_all = weights.reindex(columns=tickers).fillna(0.0).to_numpy(dtype=np.float64, copy=True)
