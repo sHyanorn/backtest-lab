@@ -25,6 +25,7 @@ import pandas as pd
 
 from backtest_lab.engine.backtest import Costs
 from backtest_lab.strategies import (
+    STRATEGIES,
     MarketData,
     Strategy,
     StrategyRef,
@@ -185,10 +186,20 @@ class Trials:
         (directory / META_FILE).write_text(text, encoding="utf-8", newline="\n")
 
     @classmethod
-    def load(cls, directory: Path) -> "Trials":
+    def load(cls, directory: Path, strategy: Callable[..., Strategy] | None = None) -> "Trials":
+        """The trials saved in `directory`, whose file holds the strategy's name alone.
+        Trials of a class outside the registry need that class as `strategy` for a report or
+        walk-forward analysis; a class of another name is refused."""
         meta = json.loads((directory / META_FILE).read_text(encoding="utf-8"))
         if meta["format_version"] != FORMAT_VERSION:
             raise ValueError(f"unsupported format version {meta['format_version']}")
+        ref: StrategyRef = meta["strategy"]
+        if strategy is not None and STRATEGIES.get(meta["strategy"]) is not strategy:
+            if strategy_name(strategy) != ref:
+                raise ValueError(
+                    f"{directory} holds trials of {ref}, not of {strategy_name(strategy)}"
+                )
+            ref = strategy
         grid = Grid.from_json(meta["grid"])
         if [t["params"] for t in meta["trials"]] != grid.params():
             raise ValueError("trial parameters do not match the grid")
@@ -198,7 +209,7 @@ class Trials:
         returns.columns = pd.RangeIndex(len(grid))
         returns.index.name = None
         return cls(
-            strategy=meta["strategy"],
+            strategy=ref,
             grid=grid,
             costs=recorded_costs(meta["costs"]),
             returns=returns,

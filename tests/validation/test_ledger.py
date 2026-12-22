@@ -1,5 +1,6 @@
 import importlib
 import json
+import runpy
 import shutil
 import sys
 from dataclasses import dataclass, make_dataclass
@@ -203,6 +204,36 @@ def test_a_sweep_reloaded_from_the_ledger_does_not_count_itself(tmp_path: Path) 
     run("ma_crossover", FIRST, ledger)
     run("ma_crossover", SECOND, ledger)
     assert counted(ledger.load("2"))[0] == 4 + 6
+
+
+def test_a_reloaded_sweep_of_a_users_own_class_gives_the_same_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger, path = Ledger(tmp_path / "ledger"), tmp_path / "own_strategy.py"
+    path.write_text(SOURCE)
+    # The class of the file run as a script, then the same class as another file imports it.
+    script = runpy.run_path(str(path), run_name="__main__")["AboveAverage"]
+    monkeypatch.syspath_prepend(tmp_path)
+    imported = importlib.import_module("own_strategy").AboveAverage
+    trials = run(script, Grid.of({"days": range(10, 40, 10)}), ledger)
+    loaded = ledger.load("1", imported)
+    assert loaded.strategy is imported
+    reports = [build_report(t, DATA, "SPY", SETTINGS) for t in (trials, loaded)]
+    assert reports[0].model_dump_json() == reports[1].model_dump_json()
+
+
+def test_a_reloaded_sweep_without_its_class_has_its_returns_and_asks_for_it(
+    tmp_path: Path,
+) -> None:
+    ledger = Ledger(tmp_path)
+    trials = run(AboveAverage, Grid.of({"days": [10, 20, 30]}), ledger)
+    loaded = ledger.load("1")
+    pd.testing.assert_frame_equal(
+        loaded.returns, trials.returns, check_exact=True, check_freq=False
+    )
+    message = "unknown strategy 'AboveAverage'; .* pass the class to load"
+    with pytest.raises(ValueError, match=message):
+        build_report(loaded, DATA, "SPY", SETTINGS)
 
 
 def test_a_sweep_id_another_process_took_is_skipped(tmp_path: Path) -> None:

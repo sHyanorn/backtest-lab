@@ -14,7 +14,12 @@ import pandas as pd
 import pytest
 
 from backtest_lab.engine.backtest import Costs, Orders, Prices, run
-from backtest_lab.strategies import MarketData, MovingAverageCrossover
+from backtest_lab.strategies import (
+    MarketData,
+    MovingAverageCrossover,
+    RandomSignal,
+    strategy_name,
+)
 from backtest_lab.validation.search import META_FILE, Grid, GridCancelled, Trials, run_grid
 from backtest_lab.validation.sensitivity import neighbours
 from tests.factories import synthetic_market
@@ -412,6 +417,16 @@ def test_save_and_load_round_trip(tmp_path: Path) -> None:
     assert loaded.costs == trials.costs
     assert loaded.strategy == trials.strategy
     assert loaded.starts == trials.starts
+
+
+def test_load_takes_the_class_the_trials_were_run_with_and_no_other(tmp_path: Path) -> None:
+    data = synthetic_market(n=100)
+    for name, strategy in (("name", "ma_crossover"), ("class", MovingAverageCrossover)):
+        trials = run_grid(strategy, GRID, data, processes=1)
+        trials.save(tmp_path / name)
+        assert Trials.load(tmp_path / name, MovingAverageCrossover).strategy == strategy
+        with pytest.raises(ValueError, match=f"{strategy_name(strategy)}, not of RandomSignal"):
+            Trials.load(tmp_path / name, RandomSignal)
 
 
 def test_trials_record_the_cash_rate(tmp_path: Path) -> None:

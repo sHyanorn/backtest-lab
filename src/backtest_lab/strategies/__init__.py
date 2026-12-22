@@ -37,7 +37,10 @@ def strategy_class(strategy: StrategyRef) -> Callable[..., Strategy]:
     if not isinstance(strategy, str):
         return strategy
     if strategy not in STRATEGIES:
-        raise ValueError(f"unknown strategy {strategy!r}")
+        raise ValueError(
+            f"unknown strategy {strategy!r}; a strategy of your own is given as its class: "
+            "for saved trials, pass the class to load"
+        )
     return STRATEGIES[strategy]
 
 

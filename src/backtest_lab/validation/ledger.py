@@ -3,7 +3,7 @@
 
 import dataclasses
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from backtest_lab.engine.backtest import Costs
-from backtest_lab.strategies import STRATEGIES, StrategyRef
+from backtest_lab.strategies import STRATEGIES, Strategy, StrategyRef
 from backtest_lab.validation.search import Grid, Param, Params, Trials, recorded_costs
 
 INDEX_FILE = "sweeps.jsonl"
@@ -172,10 +172,12 @@ class Ledger:
             f.write(json.dumps(line) + "\n")
         return sweep
 
-    def load(self, sweep: str) -> Trials:
+    def load(self, sweep: str, strategy: Callable[..., Strategy] | None = None) -> Trials:
         """The trials of a recorded sweep, set so that a report on them counts the other
-        sweeps here and not this one twice."""
-        return dataclasses.replace(Trials.load(self.root / sweep), ledger=self, sweep=sweep)
+        sweeps here and not this one twice. A report on a class outside the registry needs
+        it as `strategy` (`Trials.load`)."""
+        trials = Trials.load(self.root / sweep, strategy)
+        return dataclasses.replace(trials, ledger=self, sweep=sweep)
 
     def others(self, trials: Trials, min_days: int) -> OtherSweeps:
         """The other sweeps a report on `trials`, recorded here, counts, oldest first."""

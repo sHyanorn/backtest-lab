@@ -102,7 +102,7 @@ A row of `result.trades` runs from the fill that opens a position to the one tha
 **The ledger.** The deflated Sharpe ratio and PBO account for every grid run in the ledger on the same dates. Without a ledger, a report counts its own grid and says so (D055). The dashboard's sweeps count earlier sweeps on the same data in the same way (D048).
 
 - A grid run again counts once while its returns repeat, and again once a change to the code changes them.
-- `ledger.load(id)` reloads a grid for another report. It knows the strategy by name only, so a class of your own must be put back, as [below](#the-report).
+- `ledger.load(id, AboveAverage)` reloads a grid for another report; a built-in strategy run by its name needs no class. Classes are compared by name alone, so pass the code the grid was run with.
 - Deleting a grid's directory keeps its line in `ledger/sweeps.jsonl`, so later reports name the trials they may no longer count.
 
 **Speed.** Runs with stop-loss or take-profit distances are slower, since the days after an exit are stepped one by one, and so are the days that hold shares over empty rows in a run with any orders: 20 tickers rebalanced monthly over 8,500 days take about 0.5 s with a stop-loss and 0.03 s without orders (D066).
@@ -112,7 +112,6 @@ A row of `result.trades` runs from the fill that opens a position to the one tha
 Each check has a title, a verdict and a sentence with its numbers. The verdicts `green`, `yellow` and `red` are pass, borderline and fail, and `not_assessable` marks a check with too few independent settings, which counts as borderline. Once `search.py` has run, save this as `checks.py` and run it:
 
 ```python
-from dataclasses import replace
 from pathlib import Path
 
 from above_average import AboveAverage, data
@@ -120,7 +119,7 @@ from backtest_lab.validation.ledger import Ledger
 from backtest_lab.validation.report import build_report
 
 if __name__ == "__main__":
-    trials = replace(Ledger(Path("ledger")).load("1"), strategy=AboveAverage)
+    trials = Ledger(Path("ledger")).load("1", AboveAverage)
     report = build_report(trials, data, "XYZ")
     for _, check in report.checks:
         print(f"{check.title}: {check.verdict}. {check.summary}")

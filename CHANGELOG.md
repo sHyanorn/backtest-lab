@@ -22,6 +22,7 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ### Fixed
 
+- `Ledger.load` and `Trials.load` take the class of a strategy outside the registry, so its saved trials can be reported again, and refuse a class of another name; without the class, the report stopped with "unknown strategy" and did not say what to pass (D055)
 - Python exits after a search is cancelled or interrupted, where it could wait forever at exit once a worker was terminated while it sent a result (D017)
 - `run_grid` stops before any trial runs when its first or last setting gives other weights or order prices at a close once the data end there, checking up to 20 closes where they change and naming the earliest of those that differs, where a strategy outside the registry that read later prices got a report as if it did not (D064)
 - A CSV import of a file named for a ticker that `data.update` fetches, such as `SPY.csv`, gives a warning that the next update replaces its prices with Yahoo's, where it gave none (D050)
