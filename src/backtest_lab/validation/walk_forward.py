@@ -106,6 +106,10 @@ def walk_forward(
     The selected trials' target weights, and their orders' prices and distances, are
     stitched into one series and run through the engine once, so parameter switches pay
     trading costs.
+
+    A window whose first row is empty starts while its trial holds shares (D066). If the
+    window before traded another trial, it trades at its first open to the weights its own
+    trial has at the close before; if it traded the same one, it holds on.
     """
     x = trials.returns.to_numpy(dtype=np.float64)
     dates = trials.returns.index
@@ -133,16 +137,33 @@ def walk_forward(
     columns = list(dict.fromkeys(c for w in weights.values() for c in w.columns))
     targets = pd.DataFrame(np.nan, index=price_dates, columns=columns)
     stitched = {name: targets.copy() for name in stated}
-    for (_, e, end), i in zip(bounds, picks, strict=True):
+    targets.iloc[pos[bounds[-1][2] - 1] :] = 0.0  # flat after the last window
+    leverage = 1.0
+    for (_, e, end), i, before in zip(bounds, picks, [None, *picks[:-1]], strict=True):
         # The return of OOS day d comes from the target set at the previous close.
         rows = pos[e:end] - 1
-        frame = weights[i].reindex(columns=columns, fill_value=0.0)
+        empty = weights[i].isna().all(axis=1)
+        frame = weights[i].reindex(columns=columns, fill_value=0.0).mask(empty, axis=0)
         targets.iloc[rows] = frame.iloc[rows].to_numpy()
         for name, values in stitched.items():
             given = getattr(orders[i], name)
             if given is not None:
                 values.iloc[rows] = given.reindex(columns=columns).iloc[rows].to_numpy()
-    result = run(targets, data.prices, trials.costs, orders=Orders(**stitched) if stated else None)
+        if i != before and empty.iloc[rows[0]]:
+            own = run(
+                weights[i], data.prices, trials.costs, orders=orders[i] if stated else None
+            ).at_close.loc[price_dates[rows[0]], columns]
+            targets.iloc[rows[0]] = own.to_numpy()
+            leverage = max(leverage, float(own.abs().sum()))  # its drift may exceed the cap
+            for name in {"limit", "stop"} & stitched.keys():  # the switch fills at the open
+                stitched[name].iloc[rows[0]] = np.nan
+    result = run(
+        targets,
+        data.prices,
+        trials.costs,
+        max_leverage=leverage,
+        orders=Orders(**stitched) if stated else None,
+    )
     # Rows of the stitched OOS series, half-open
     oos_start, oos_stop = bounds[0][1], bounds[-1][2]
     oos = result.returns.loc[dates[oos_start:oos_stop]]

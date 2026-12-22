@@ -1,5 +1,5 @@
 import itertools
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -12,7 +12,12 @@ from backtest_lab.engine.metrics import ANNUALIZATION, sharpe
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.search import Grid, run_grid
 from backtest_lab.validation.selection import best_trial
-from backtest_lab.validation.walk_forward import holdout, walk_forward, window_bounds
+from backtest_lab.validation.walk_forward import (
+    WalkForward,
+    holdout,
+    walk_forward,
+    window_bounds,
+)
 from tests.factories import synthetic_market
 from tests.validation.test_search import DipBuyer, StopLossBuyer
 
@@ -157,9 +162,9 @@ def test_each_fold_trades_the_distances_of_its_own_trial(monkeypatch: pytest.Mon
     monkeypatch.setattr("backtest_lab.validation.walk_forward.best_trial", lambda x: next(picks))
     stitched: dict[str, Orders | None] = {}
 
-    def spy(targets: pd.DataFrame, prices: Prices, costs: Costs, orders: Orders | None) -> Any:
-        stitched["orders"] = orders
-        return run(targets, prices, costs, orders=orders)
+    def spy(targets: pd.DataFrame, prices: Prices, costs: Costs, **given: Any) -> Any:
+        stitched["orders"] = given["orders"]
+        return run(targets, prices, costs, **given)
 
     monkeypatch.setattr("backtest_lab.validation.walk_forward.run", spy)
     result = walk_forward(trials, data, is_len=200, oos_len=100, anchored=False)
@@ -246,6 +251,141 @@ def test_stitched_returns_follow_each_windows_pick() -> None:
         np.testing.assert_allclose(
             result.returns.loc[days], trials.returns[w.trial].loc[days], rtol=0, atol=1e-15
         )
+
+
+@dataclass(frozen=True)
+class Monthly:
+    """Long `ticker` and short the first ticker at half the capital each, or the other way
+    round, set on the first close of every `every`-th month and held in between."""
+
+    ticker: str = "B"
+    every: int = 1
+    side: float = 1.0
+    loss: float = 0.0  # a stop-loss distance; 0 for none
+
+    @property
+    def warmup(self) -> int:
+        return 0
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close
+        month = pd.DatetimeIndex(close.index).to_period("M").astype("int64")
+        due = (month != np.roll(month, 1)) & (month % self.every == 0)
+        due[0] = True
+        first = close.columns[0]
+        targets = pd.DataFrame({first: -0.5 * self.side, self.ticker: 0.5 * self.side}, close.index)
+        return targets.where(pd.Series(due, close.index), axis=0)
+
+    def orders(self, data: MarketData) -> Orders:
+        """The distance, and a limit and a stop that every open meets, on every row."""
+        if not self.loss:
+            return Orders()
+        met = data.prices.close * 0 + np.inf
+        return Orders(limit=met, stop=met, stop_loss=met.clip(upper=self.loss))
+
+
+def _fold_picks(
+    monkeypatch: pytest.MonkeyPatch, data: MarketData, costs: Costs, order: list[int], loss: float
+) -> tuple[WalkForward, list[Monthly], dict[str, Any]]:
+    """A walk-forward over `Monthly` whose windows pick the settings in `order`, the setting
+    of each window, and the frames run through the engine at the end."""
+    grid = Grid.of({"ticker": ["B", "C"], "every": [1, 3], "side": [-1.0, 1.0]}, {"loss": loss})
+    trials = run_grid(Monthly, grid, data, costs, processes=1)
+    picks = iter(order)
+    monkeypatch.setattr("backtest_lab.validation.walk_forward.best_trial", lambda x: next(picks))
+    last: dict[str, Any] = {}
+
+    def spy(targets: pd.DataFrame, prices: Prices, costs: Costs, **given: Any) -> Any:
+        last.update(given, targets=targets)
+        return run(targets, prices, costs, **given)
+
+    monkeypatch.setattr("backtest_lab.validation.walk_forward.run", spy)
+    result = walk_forward(trials, data, is_len=250, oos_len=125, anchored=False)
+    settings: list[Any] = [Monthly(**trials.params[w.trial]) for w in result.windows]  # type: ignore[arg-type]
+    return result, settings, last
+
+
+def test_a_fold_earns_the_returns_of_the_positions_its_setting_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = synthetic_market(n=900, tickers=("A", "B", "C"), seed=9).with_cash_rate(0.0001)
+    costs = Costs(fee_bps=0.0, slippage_bps=0.0, borrow_bps={"A": 300.0, "B": 25.0, "C": 900.0})
+    order = [0, 7, 7, 2, 5]
+    result, settings, _ = _fold_picks(monkeypatch, data, costs, order, loss=0.0)
+    dates = data.prices.close.index
+    for w, setting, before in zip(result.windows, settings, [None, *order[:-1]], strict=True):
+        weights = setting.weights(data)
+        # No fold starts on a rebalance: each would keep the positions of the one before.
+        assert weights.loc[dates < w.oos_start].iloc[-1].isna().all()
+        own = run(weights, data.prices, costs).returns.loc[w.oos_start : w.oos_end]
+        # The day a setting takes over, the last one's positions earn the overnight leg, and
+        # its weights at the close are traded at the open, off by one night's drift.
+        kept = w.trial == before
+        days = own.index[0 if kept else 1 :]
+        moved = np.abs(result.returns.loc[days] - own.loc[days]).max()
+        assert moved < 0.02 * own.abs().max(), w
+
+
+def test_a_fold_that_takes_over_trades_at_the_open_to_its_settings_weights(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = synthetic_market(n=900, tickers=("A", "B", "C"), seed=9)
+    result, settings, last = _fold_picks(monkeypatch, data, Costs(), [0, 7, 7, 2, 5], loss=0.03)
+    dates = data.prices.close.index
+    flat = 0
+    for i, (w, setting) in enumerate(zip(result.windows, settings, strict=True)):
+        rows = dates.get_indexer(result.returns.loc[w.oos_start : w.oos_end].index) - 1
+        own = setting.weights(data).reindex(columns=last["targets"].columns)
+        empty = setting.weights(data).isna().all(axis=1)
+        own = own.fillna(0.0).mask(empty, axis=0)
+        orders = setting.orders(data)
+        assert orders.limit is not None and orders.stop is not None
+        limits, stops = (f[own.columns].copy() for f in (orders.limit, orders.stop))
+        if i != 2:  # the third window keeps the setting of the second, so it holds on
+            alone = run(setting.weights(data), data.prices, Costs(), orders=orders)
+            own.iloc[rows[0]] = alone.at_close.loc[dates[rows[0]], own.columns]
+            limits.iloc[rows[0]] = stops.iloc[rows[0]] = np.nan
+            flat += int((own.iloc[rows[0]] == 0).sum()) - 1  # beside the ticker it never holds
+        pd.testing.assert_frame_equal(last["targets"].iloc[rows], own.iloc[rows])
+        pd.testing.assert_frame_equal(last["orders"].limit.iloc[rows], limits.iloc[rows])
+        pd.testing.assert_frame_equal(last["orders"].stop.iloc[rows], stops.iloc[rows])
+    assert flat > 0  # a stop-loss had sold a position of a setting before its fold
+    assert last["max_leverage"] > 1  # and the drift of a short had passed the cap
+
+
+def test_a_fold_that_keeps_its_setting_trades_nothing_at_its_start() -> None:
+    data = synthetic_market(n=900, tickers=("A", "B"), seed=9)
+    costs = Costs(fee_bps=50.0)
+    grid = Grid.of({"ticker": ["B"]}, {"loss": 0.03})
+    trials = run_grid(Monthly, grid, data, costs, processes=1)
+    result = walk_forward(trials, data, is_len=250, oos_len=125, anchored=False)
+    one = walk_forward(trials, data, is_len=250, oos_len=625, anchored=False)
+    assert (len(result.windows), len(one.windows)) == (5, 1)
+    np.testing.assert_array_equal(result.returns, one.returns)
+
+
+@dataclass(frozen=True)
+class Leaver:
+    """Long SPY for 420 closes, then flat."""
+
+    size: float = 1.0
+    warmup: int = 0
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        dates = data.prices.close.index
+        return pd.DataFrame({"SPY": np.where(np.arange(len(dates)) < 420, self.size, 0.0)}, dates)
+
+
+def test_no_position_is_held_after_the_last_window() -> None:
+    # The last window ends on day 400 and prices on day 440, after the trials have sold.
+    p = synthetic_market(n=450, seed=5).prices
+    listed = pd.Series(np.arange(450) < 440, p.close.index)
+    data = MarketData(
+        Prices(open=p.open.where(listed, axis=0), close=p.close.where(listed, axis=0))
+    )
+    trials = run_grid(Leaver, Grid.of({"size": [0.5, 1.0]}), data, processes=1)
+    result = walk_forward(trials, data, is_len=200, oos_len=100, anchored=False)
+    assert result.windows[-1].oos_end == p.close.index[400]
 
 
 def test_walk_forward_finds_a_planted_edge() -> None:
