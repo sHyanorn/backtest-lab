@@ -116,7 +116,7 @@ def test_a_one_day_peek_is_caught() -> None:
 
 @dataclass(frozen=True)
 class AboveAverage:
-    """README's strategy: long while the close is above its moving average, flat otherwise."""
+    """README's strategy without its stop-loss: long while the close is above its average."""
 
     ticker: str = "SPY"
     days: int = 200

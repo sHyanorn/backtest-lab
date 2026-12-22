@@ -36,7 +36,7 @@ Three searches on SPY from 1993 to 2026, fixed in advance (D021): a moving-avera
 - Backtest engine
   - Daily frequency, multi-asset, long and short
   - Transaction costs (proportional to traded value) and slippage
-  - Outputs: equity curve, drawdown, turnover, annualized return, volatility, Sharpe, Sortino, maximum drawdown, Calmar
+  - Outputs: equity curve, table of trades, drawdown, turnover, annualized return, volatility, Sharpe, Sortino, maximum drawdown, Calmar
 - Example strategies: moving-average crossover, time-series momentum, mean reversion, interest-rate-conditioned asset rotation (using macro data)
 - Parameter search: grid search, recording every trial result (a prerequisite for multiple testing corrections)
 - Anti-overfitting tests (see Section 5)
