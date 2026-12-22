@@ -4,6 +4,8 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Changed
 
 - A row of weights that is NaN in every column, after the first full row, holds the shares, so weights set on month ends only trade once a month, where 0.1.0 and 0.2.0 went flat for every such row without a word. A row with some NaN and the rows before the first full one stay flat. Write 0 to be flat. Grids whose weights have such rows must be run again, since a ledger of earlier sweeps mixes the two rules. The registered strategies have none and give the results they gave. A walk-forward window that starts between two rebalances takes over the positions of its own setting (D066)
