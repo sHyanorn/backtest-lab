@@ -66,6 +66,7 @@
 - Opens are adjusted with the same day's `Adj Close / Close` factor. Back-adjustment rescales all prices before a later dividend by one constant, so signals must be scale-invariant functions of prices (returns, ratios, crossovers, z-scores) to stay free of look-ahead
 - Rationale: matches the hard rule that a signal fills no earlier than t+1, and the one-day information interval assumed in METHODS.md Section 3. Filling at the next close would add a day of delay for no extra realism
 - Update (2026-12-19): a target with a limit or stop price fills inside the bar of t+1 at that price, or not at all (D057)
+- Update (2026-12-22): a row of weights that is empty in every column holds the shares, so the portfolio is rebalanced only after rows that state targets (D066)
 
 ## D014 Transaction costs
 - Date: 2026-11-08

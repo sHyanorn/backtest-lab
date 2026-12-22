@@ -149,6 +149,9 @@ class Orders:
     entered at the open is checked from that bar, one entered inside the bar from the next,
     and inside a bar the levels come before the target's own limit or stop. After an exit
     the ticker stays flat until its target is zero or on the other side.
+
+    On a row of weights that holds the shares, a limit or stop is ignored and a distance
+    still acts (D066).
     """
 
     limit: pd.DataFrame | None = None
@@ -193,7 +196,8 @@ class Result:
         costs, and "ruin" for the day the capital is gone.
 
         The profits add up to the change of the equity curve less the interest on cash,
-        except after a ruin, where the curve stops at zero.
+        within 1e-12 of the curve's highest value, except after a ruin, where the curve
+        stops at zero.
         """
         return trade_table(self.fills, self.weights.index, self.weights.columns)
 

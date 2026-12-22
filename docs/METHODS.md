@@ -142,7 +142,7 @@ where $\bar r_{OOS}$ is the mean of the whole OOS series and $K$ the number of w
 - Window boundaries, $T = 10$, $L_{IS} = 4$, $L_{OOS} = 2$. Rolling: IS $[0,4), [2,6), [4,8)$ with OOS $[4,6), [6,8), [8,10)$. Anchored: IS $[0,4), [0,6), [0,8)$ with the same OOS windows.
 - Invariants: OOS windows are disjoint and contiguous, and no IS window overlaps its own OOS window.
 - No look-ahead: changing prices after the end of $OOS_k$ leaves $\theta_0^*, \dots, \theta_k^*$ and the OOS returns up to $OOS_k$ unchanged.
-- Windows that start between two monthly rebalances earn the returns of their own trial, not those of the positions the window before left, and trade nothing when the trial stays the same.
+- Windows that start between two monthly rebalances earn the returns of their own trial, and trade nothing when the trial stays the same.
 - Synthetic planted edge (fixed seed): a grid where one configuration has a positive drift and the rest are noise; walk-forward selects it in most windows and OOS Sharpe is positive.
 - Random signals (fixed seed): OOS annualized Sharpe of the OOS series is within two standard errors of zero, with $SE \approx \sqrt{A/n}$ for $n$ OOS days (Section 6, Eq. 8 at $SR = 0$).
 
