@@ -243,6 +243,35 @@ def test_an_empty_row_beside_a_value_is_flat() -> None:
     assert held.to_numpy().tolist() == [[0.5, 0.5], [0.5, 0.5], [0.0, 0.0], [0.0, 0.0]]
 
 
+@pytest.mark.parametrize("orders", [None, Orders()])
+@pytest.mark.parametrize("price", [250.0, 200.0])  # a loss beyond the capital, and all of it
+@pytest.mark.filterwarnings("error")
+def test_a_ruin_at_the_open_of_a_held_day_leaves_no_weights(
+    price: float, orders: Orders | None
+) -> None:
+    dates = pd.bdate_range("2024-01-02", periods=5).as_unit("us")
+    bars = pd.DataFrame({"A": [100.0, 100.0, price, price, price]}, index=dates)
+    short = pd.DataFrame({"A": [-1.0] + [np.nan] * 4}, index=dates)
+    result = run(short, Prices(bars, bars, high=bars, low=bars), ZERO, orders=orders)
+    assert result.weights["A"].tolist() == [-1.0, 0.0, 0.0, 0.0]
+    assert result.returns.tolist() == [0.0, -1.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("prices", [(107.77, 107.13, 215.54), (131.59, 140.90, 263.18)])
+def test_a_held_short_at_twice_its_price_leaves_no_weights_whatever_the_rounding(
+    prices: tuple[float, float, float],
+) -> None:
+    # The value is 0 at the third price: the first rounds the day's factor to 0 and the
+    # value of the shares and the cash to 1e-16, the second the other way round.
+    entry, later, twice = prices
+    dates = pd.bdate_range("2024-01-02", periods=5).as_unit("us")
+    bars = pd.DataFrame({"A": [entry, entry, later, twice, twice]}, index=dates)
+    short = pd.DataFrame({"A": [-1.0] + [np.nan] * 4}, index=dates)
+    result = run(short, Prices(bars, bars), replace(ZERO, borrow_bps=0.0))
+    assert result.weights["A"].iloc[2:].tolist() == [0.0, 0.0]
+    assert result.returns.iloc[2:].tolist() == [pytest.approx(-1.0, rel=1e-15), 0.0]
+
+
 def test_a_held_position_without_prices_is_refused() -> None:
     weights = pd.DataFrame(np.nan, index=DATES, columns=["A", "B"])
     weights.iloc[0] = 0.5

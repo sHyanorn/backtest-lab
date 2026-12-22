@@ -335,6 +335,7 @@ def run(
         idle = 1 - np.abs(drifted).sum(axis=1)
         borrow = (np.maximum(-drifted, 0.0) * borrow_rate).sum(axis=1)
         f_on = 1 + (drifted * r_on).sum(axis=1) + idle * night - borrow
+        held[keeps & (f_on <= 0)] = 0.0  # nothing is held after an open that ends the run
         at_open = drifted * (1 + r_on) / f_on[:, None]
     turnover = np.where((f_on > 0) & ~keeps, np.abs(held - at_open).sum(axis=1), 0.0)
     no_exit = np.zeros((n, k), dtype=np.int8)
@@ -379,8 +380,9 @@ def _drift(
         fee = (np.maximum(-at_close, 0.0) * borrow_rate).sum(axis=1)
         for t in np.flatnonzero(keeps):
             cash[t] = cash[t - 1] + (cash[t - 1] + beside[t - 1]) * night[t] - fee[t - 1]
-        weights: np.ndarray = at_open / (cash + at_open.sum(axis=1))[:, None]
-    return np.where(keeps[:, None], np.where(shares != 0, weights, 0.0), held)
+        value = (cash + at_open.sum(axis=1))[:, None]
+        weights = np.where((shares != 0) & ~(value <= 0), at_open / value, 0.0)
+    return np.where(keeps[:, None], weights, held)
 
 
 def _result(

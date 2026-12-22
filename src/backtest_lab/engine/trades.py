@@ -101,7 +101,8 @@ def trade_table(f: Fills, dates: pd.Index, tickers: pd.Index) -> pd.DataFrame:
         new = position * traded
         # What a position earns until the day's fill, and what the one after it earns
         early = old - value - before * np.maximum(-start, 0.0) * f.borrow_rate
-        early -= f.rate * np.where(ends, np.abs(old), 0.0)
+        # Nothing is sold at an open that ends the run.
+        early -= f.rate * np.where(ends & (at_open > 0), np.abs(old), 0.0)
         early -= f.rate * np.where(resizes, np.abs(position * at_open - old), 0.0)
         late = new * (np.where(sold_later, f.level, f.close) / price - 1)
         late -= f.rate * np.where(opens, np.abs(position * at_open), 0.0)

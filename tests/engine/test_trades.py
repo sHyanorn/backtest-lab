@@ -179,6 +179,32 @@ def test_a_ruin_ends_the_trades_of_its_day(bar: tuple[float, ...], orders: bool)
     assert trades[["exit_price", "days", "reason"]].to_numpy().tolist() == [[250.0, 1, "ruin"]]
 
 
+@pytest.mark.parametrize("held", [-1.0, NAN])
+def test_a_ruin_at_the_open_charges_no_exit(held: float) -> None:
+    bars = [FLAT, FLAT, (250, 250, 250, 250), FLAT]
+    result = run(_column([-1, held, held, held]), _bars(*bars), FEES)
+    assert result.costs.tolist() == [pytest.approx(C), 0.0, 0.0]
+    # Sold for 1 - C at 100 and worth 2.5 times that at the open that ends the run
+    assert result.trades["profit"].tolist() == [pytest.approx(-C - 1.5 * (1 - C), rel=1e-12)]
+
+
+def test_the_table_is_sorted_by_entry() -> None:
+    dates = _column([0.0] * 6).index
+    flat = pd.DataFrame(100.0, index=dates, columns=["A", "B"])
+    a, b = [0, 0, 0.5, 0, 0.5, 0], [0.5, 0, 0, 0.5, 0, 0]
+    weights = pd.DataFrame({"A": a, "B": b}, index=dates, dtype=np.float64)
+    trades = run(weights, Prices(flat, flat), FEES).trades
+    assert trades["ticker"].tolist() == ["B", "A", "B", "A"]
+    assert trades["entry"].is_monotonic_increasing
+
+
+def test_a_ruin_by_costs_at_the_open_opens_no_trade() -> None:
+    # The turn from long to short pays 2 x 60% of the value, so the short is never held.
+    dear = Costs(fee_bps=6000.0, slippage_bps=0.0, borrow_bps=0.0)
+    trades = _trades([FLAT, FLAT, FLAT, FLAT], [1, -1, -1, -1], dear)
+    assert trades[["direction", "days", "reason"]].to_numpy().tolist() == [["long", 1, "ruin"]]
+
+
 def test_a_trade_the_target_closed_on_the_day_of_a_ruin_keeps_its_reason() -> None:
     a = pd.DataFrame([FLAT, FLAT, FLAT, FLAT])
     b = pd.DataFrame([FLAT, FLAT, (100, 250, 100, 250), FLAT])
