@@ -1,9 +1,10 @@
 """Limit and stop orders: a price on a target that fills it inside the next bar (D057)."""
 
 import sys
+from collections.abc import Mapping
 from dataclasses import replace
 from types import FrameType
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -242,11 +243,12 @@ def simulate(
     prices: Prices,
     orders: Orders,
     cost_rate: float = 0.0,
-    borrow_bps: float = 0.0,
+    borrow_bps: float | np.ndarray = 0.0,
 ) -> np.ndarray:
     """Reference: shares and cash. At each day's open a ticker trades to the previous
     close's target of the open's value, at the price where its order fills, or keeps its
-    shares; fees and slippage are paid on the notional traded at that price."""
+    shares; fees and slippage are paid on the notional traded at that price. `borrow_bps`
+    is one yearly rate or one per ticker."""
     assert prices.high is not None and prices.low is not None
     o, h, lo, c = (
         np.nan_to_num(f.to_numpy()) for f in (prices.open, prices.high, prices.low, prices.close)
@@ -261,7 +263,7 @@ def simulate(
     for t in range(1, len(o)):
         held = shares * c[t - 1]
         idle = value - np.abs(held).sum()
-        fee = borrow_bps / 1e4 / 252 * np.maximum(-held, 0.0).sum()
+        fee = (np.maximum(-held, 0.0) * borrow_bps / 1e4 / 252).sum()
         cash += rate[t - 1] * idle - fee
         at_open = cash + shares @ o[t]
         fills = []
@@ -310,6 +312,21 @@ def test_orders_match_share_simulation() -> None:
     targets = 0.6 * weights.shift(1).iloc[1:].fillna(0.0)
     missed = ~np.isclose(result.weights, targets, rtol=0, atol=1e-12)
     assert 0.05 < missed.mean() < 0.5
+
+
+def test_each_ticker_pays_its_own_borrow_rate_with_orders() -> None:
+    weights, prices = _market(seed=5)
+    prices = replace(prices, cash_rate=0.0002)
+    every = _random_orders(prices, seed=6)
+    assert every.limit is not None and every.stop is not None
+    # Orders on every tenth day, so some days are stepped and the others are market days
+    tenth = np.broadcast_to(np.arange(len(weights))[:, None] % 10 == 0, weights.shape)
+    orders = Orders(limit=every.limit.where(tenth), stop=every.stop.where(tenth))
+    rates = {0: 25.0, 1: 3000.0, 2: 800.0, 3: 100.0}
+    costs = Costs(borrow_bps=cast(Mapping[str, float], rates))  # the market's names are numbers
+    result = run(weights, prices, costs, orders=orders, max_leverage=2.0)
+    expected = simulate(weights, prices, orders, costs.rate, np.array(list(rates.values())))
+    assert result.returns.to_numpy() == pytest.approx(expected, rel=1e-9, abs=1e-12)
 
 
 def test_orders_that_fill_at_the_open_give_the_market_result() -> None:
