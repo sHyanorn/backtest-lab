@@ -11,6 +11,7 @@ from backtest_lab.engine import backtest
 from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, run
 from tests.engine.test_lookahead import _upto, _with_orders
 from tests.engine.test_orders import _bits, _market, _random_case
+from tests.factories import synthetic_market
 
 ZERO = Costs(fee_bps=0.0, slippage_bps=0.0, borrow_bps=0.0)
 DATES = pd.bdate_range("2024-01-02", periods=8).as_unit("us")
@@ -170,6 +171,42 @@ def test_resizing_keeps_the_entry_price(weights: list[float]) -> None:
     # Entered at 100, resized at an open of 104: the stop-loss stays at 95, not 98.8.
     result = _run(_bars(FLAT, ENTRY, (104, 105, 97, 100)), weights)
     assert result.weights["A"].iloc[1] == weights[1]
+
+
+def test_a_held_row_keeps_its_levels_and_an_exit_holds_until_the_next_other_target() -> None:
+    # Entered at 100 and held over empty rows; the third bar reaches the stop-loss at 95. A
+    # held row leaves the ticker flat, as does the target of 1 after it; a zero re-arms it.
+    out = (100, 101, 94, 96)
+    prices = _bars(FLAT, ENTRY, out, QUIET, QUIET, QUIET, QUIET, QUIET)
+    weights = [1, NAN, NAN, 1, 0, NAN, 1, 1]
+    result = _run(prices, weights, limit=[NAN, 1.0, 1.0, NAN, NAN, 1.0, NAN, NAN])
+    assert list(result.weights["A"]) == [1, 0, 0, 0, 0, 0, 1]
+    assert result.returns.iloc[1] == pytest.approx(95 / 100 - 1, rel=1e-12)
+
+
+def test_an_order_on_a_held_row_does_not_trade() -> None:
+    prices = _bars(FLAT, ENTRY, ENTRY, ENTRY)
+    result = _run(prices, [1, NAN, NAN, NAN], stop=[NAN, 99.5, 101.5, NAN])
+    assert list(result.weights["A"]) == [1.0, 1.0, 1.0]
+    assert list(result.turnover) == [1.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_holding_one_ticker_equals_repeating_its_target_of_one(seed: int) -> None:
+    # A single position at weight 1 does not drift, so its repeated targets trade nothing.
+    prices = synthetic_market(400, seed=seed).prices
+    rng = np.random.default_rng(seed)
+    blocks = np.repeat(rng.integers(0, 2, 40), 10).astype(float)
+    weights = pd.DataFrame({"SPY": blocks}, index=prices.close.index)
+    sl, tp = _distances(prices, seed)
+    orders = Orders(stop_loss=sl, take_profit=tp)
+    repeated = run(weights, prices, orders=orders)
+    changes = weights["SPY"] != weights["SPY"].shift(1)
+    held = run(weights.where(changes, axis=0), prices, orders=orders)
+    np.testing.assert_allclose(held.returns, repeated.returns, rtol=0, atol=1e-14)
+    np.testing.assert_allclose(held.weights, repeated.weights, rtol=0, atol=1e-14)
+    plain = run(weights, prices)
+    assert not np.allclose(plain.returns, repeated.returns)
 
 
 def test_an_exit_leaves_the_other_tickers_at_their_targets() -> None:
@@ -435,6 +472,23 @@ def test_market_days_give_the_bits_of_stepping_through_every_day(
     # Levels change most cases, so the cases test the days they act on.
     plain = [_bits(*_random_case(seed)) for seed in range(400)]
     assert sum(f != p for f, p in zip(fast, plain, strict=True)) > 200
+
+
+def _held_case(seed: int) -> tuple[pd.DataFrame, Prices, Costs, float, Orders]:
+    """A case with orders, and distances every other time, that holds over most rows."""
+    weights, prices, costs, lev, orders = (_random_case if seed % 2 else _bracket_case)(seed)
+    empty = np.random.default_rng(seed).random(len(weights)) < (0.3 if seed % 4 < 2 else 0.9)
+    return weights.mask(pd.Series(empty, weights.index), axis=0), prices, costs, lev, orders
+
+
+def test_held_rows_give_the_bits_of_stepping_through_every_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cases = [_held_case(seed) for seed in range(400)]
+    fast = [_bits(*case) for case in cases]
+    _step_every_day(monkeypatch)
+    for i, (case, bits) in enumerate(zip(cases, fast, strict=True)):
+        assert _bits(*case) == bits, f"case {i}"
 
 
 def _flip_through_a_level(seed: int) -> tuple[pd.DataFrame, Prices, Costs, float, Orders]:

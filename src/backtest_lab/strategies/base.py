@@ -77,7 +77,10 @@ class MarketData:
 class Strategy(Protocol):
     """Maps market data to target weights decided at each close.
 
-    Rows inside the warm-up are NaN. Signals must be scale-invariant in prices,
+    Rows inside the warm-up are NaN. After the first full row, a row that is NaN in every
+    column holds the shares, so a monthly rebalance states its targets once a month (D066):
+    on the first close of a month, which is known at that close, since the prices alone do
+    not tell that a close is the month's last. Signals must be scale-invariant in prices,
     since back-adjustment rescales history (D013). A strategy may also state limit and
     stop prices for its targets with an `orders` method (`Ordering`, D057).
     """

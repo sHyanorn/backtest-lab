@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from backtest_lab.engine.backtest import Costs, Prices, run
+from backtest_lab.engine.backtest import Costs, Orders, Prices, run
 
 ZERO = Costs(fee_bps=0.0, slippage_bps=0.0)
 DATES = pd.bdate_range("2024-01-02", periods=4).as_unit("us")
@@ -29,15 +29,21 @@ WEIGHTS = pd.DataFrame(
 
 
 def simulate(
-    weights: pd.DataFrame, prices: Prices, cost_rate: float = 0.0, borrow_bps: float = 0.0
+    weights: pd.DataFrame,
+    prices: Prices,
+    cost_rate: float = 0.0,
+    borrow_bps: float | np.ndarray = 0.0,
 ) -> np.ndarray:
-    """Reference: track shares and cash, trade at each open to the previous close's target.
+    """Reference: track shares and cash, trade at each open to the previous close's target,
+    or not at all when that target is empty in every column after a full one.
 
     The capital that no position held at the previous close earns that close's cash rate
     overnight, and the shorts held at that close pay `borrow_bps` a year on their value,
-    1/252 of it a night.
+    one rate or one for each ticker, 1/252 of it a night.
     """
     o, c = prices.open.to_numpy(), prices.close.to_numpy()
+    full = weights.notna().all(axis=1).cummax()
+    keeps = (weights.isna().all(axis=1) & full).to_numpy()
     w = weights.fillna(0.0).to_numpy()
     rate = np.broadcast_to(np.asarray(prices.cash_rate, dtype=np.float64), len(o))
     shares = np.zeros(o.shape[1])
@@ -46,8 +52,14 @@ def simulate(
     for t in range(1, len(o)):
         held = shares * np.nan_to_num(c[t - 1])
         idle = value - np.abs(held).sum()
-        fee = borrow_bps / 1e4 / 252 * np.maximum(-held, 0.0).sum()
+        fee = (borrow_bps * np.maximum(-held, 0.0)).sum() / 1e4 / 252
         at_open = cash + shares @ np.nan_to_num(o[t]) + rate[t - 1] * idle - fee
+        if keeps[t - 1]:
+            cash += rate[t - 1] * idle - fee
+            new_value = cash + shares @ np.nan_to_num(c[t])
+            out.append(new_value / value - 1)
+            value = new_value
+            continue
         target = w[t - 1] * at_open
         traded = np.abs(target - shares * np.nan_to_num(o[t])).sum()
         at_open -= cost_rate * traded
@@ -168,6 +180,76 @@ def test_matches_share_simulation_with_shorts_and_listing() -> None:
     assert run(0.6 * weights, varying).returns.to_numpy() == pytest.approx(
         simulate(0.6 * weights, varying, c, b), rel=1e-9, abs=1e-12
     )
+
+
+def _monthly(seed: int = 0, n: int = 1500, k: int = 6) -> tuple[pd.DataFrame, Prices, Costs]:
+    """Long and short targets of gross exposure 0.9 on the last close of each month and
+    empty rows between, one ticker listing on day 200, with interest on cash and a borrow
+    rate for each ticker."""
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("2015-01-05", periods=n).as_unit("us")
+    names = [f"T{j}" for j in range(k)]
+    moves = np.cumsum(rng.normal(0, 0.015, (n, k)), axis=0)
+    close = pd.DataFrame(100 * np.exp(moves), index=dates, columns=names)
+    open_ = (close.shift(1) * np.exp(rng.normal(0, 0.005, (n, k)))).fillna(close)
+    high = open_.where(open_ > close, close) * 1.003
+    low = open_.where(open_ < close, close) * 0.997
+    raw = rng.normal(0, 1, (n, k))
+    raw[:200, -1] = 0.0
+    for frame in (open_, close, high, low):
+        frame.iloc[:200, -1] = np.nan
+    targets = pd.DataFrame(
+        0.9 * raw / np.abs(raw).sum(axis=1, keepdims=True), index=dates, columns=names
+    )
+    month_end = pd.Series(dates.month != np.roll(dates.month, -1), index=dates)
+    rates = pd.Series(rng.uniform(0, 7e-4, n), index=dates, name="R")
+    prices = Prices(open=open_, close=close, cash_rate=rates, high=high, low=low)
+    borrow = dict(zip(names, rng.uniform(25, 3000, k).tolist(), strict=True))
+    return targets.where(month_end, axis=0), prices, Costs(borrow_bps=borrow)
+
+
+@pytest.mark.parametrize("path", ["without orders", "with orders", "a market of returns"])
+def test_an_empty_row_after_the_first_full_one_holds_the_shares(path: str) -> None:
+    weights, prices, costs = _monthly()
+    if path == "a market of returns":
+        r = prices.close.pct_change(fill_method=None).fillna(0.0)
+        prices = replace(Prices.from_returns(r), cash_rate=prices.cash_rate)
+    result = run(weights, prices, costs, orders=Orders() if path == "with orders" else None)
+    assert isinstance(costs.borrow_bps, dict)
+    rates = np.array(list(costs.borrow_bps.values()))
+    expected = simulate(weights, prices, costs.rate, rates)
+    np.testing.assert_allclose(result.returns.to_numpy(), expected, rtol=0, atol=1e-12)
+    wealth = np.cumprod(1 + expected)
+    np.testing.assert_allclose(np.cumprod(1 + result.returns), wealth, rtol=1e-12)
+    # The shares trade on the day after each month end alone.
+    traded = weights.notna().all(axis=1).shift(1, fill_value=False).iloc[1:]
+    assert (result.turnover[~traded] == 0.0).all() and (result.turnover[traded] > 0.1).all()
+    # The rows before the first full one are flat.
+    first = traded.idxmax()
+    assert result.start == first
+    assert (result.weights.loc[:first].iloc[:-1] == 0.0).all().all()
+
+
+def test_an_empty_row_beside_a_value_is_flat() -> None:
+    nan = np.nan
+    weights = pd.DataFrame(
+        {"A": [0.5, nan, 0.5, nan, nan], "B": [0.5, nan, nan, nan, 0.5]},
+        index=pd.bdate_range("2024-01-02", periods=5).as_unit("us"),
+    )
+    constant = weights * 0.0 + 100.0
+    constant = constant.fillna(100.0)
+    held = run(weights, Prices(open=constant, close=constant), ZERO).weights
+    # Held over the empty second row, flat from the third, and so held flat over the fourth.
+    assert held.to_numpy().tolist() == [[0.5, 0.5], [0.5, 0.5], [0.0, 0.0], [0.0, 0.0]]
+
+
+def test_a_held_position_without_prices_is_refused() -> None:
+    weights = pd.DataFrame(np.nan, index=DATES, columns=["A", "B"])
+    weights.iloc[0] = 0.5
+    close = PRICES.close.copy()
+    close.iloc[2, 1] = np.nan
+    with pytest.raises(ValueError, match="position in B on 2024-01-05 without overnight prices"):
+        run(weights, replace(PRICES, close=close), ZERO)
 
 
 def _constant(dates: pd.DatetimeIndex, tickers: list[str]) -> Prices:

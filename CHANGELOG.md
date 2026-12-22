@@ -4,16 +4,17 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ## [Unreleased]
 
+### Changed
+
+- A row of weights that is NaN in every column, after the first full row, holds the shares, so weights set on month ends only trade once a month, where 0.1.0 and 0.2.0 went flat for every such row without a word. A row with some NaN and the rows before the first full one stay flat (D066)
+- An install of main reports version 0.3.0.dev0, where it reported 0.2.0 though it holds changes 0.2.0 lacks
+- Macro series come from the sources FRED republishes, which need no key: DGS3MO, DGS10 and DFF from the Federal Reserve Board's H.15 download, and CPIAUCSL and UNRATE from version 1 of the BLS API, with FRED's values and publication dates (D062, D063)
+- A backtest with orders steps day by day only through the days on which an order acts, with the same results, so a grid with orders takes 1.0 to 2.4 times as long as without, where it took 6.5 to 11 times (D061)
+
 ### Added
 
 - Limit and stop orders: a strategy's `orders` method returns `Orders(limit=..., stop=...)`, prices at which the targets of each close fill inside the next bar or leave the position as it is; a limit and a stop on one target are a bracket. Searches, walk-forward analysis, the post hoc analysis and the API's backtests use them, and `Prices` has `high` and `low` (D057)
 - Stop-loss and take-profit: `Orders(stop_loss=..., take_profit=...)` exits a position at a distance from its entry price, at the open when the open is through it, after which the ticker stays flat until its target is zero or on the other side (D065)
-
-### Changed
-
-- An install of main reports version 0.3.0.dev0, where it reported 0.2.0 though it holds changes 0.2.0 lacks
-- Macro series come from the sources FRED republishes, which need no key: DGS3MO, DGS10 and DFF from the Federal Reserve Board's H.15 download, and CPIAUCSL and UNRATE from version 1 of the BLS API, with FRED's values and publication dates (D062, D063)
-- A backtest with orders steps day by day only through the days on which an order acts, with the same results, so a grid with orders takes 1.0 to 2.4 times as long as without, where it took 6.5 to 11 times (D061)
 
 ### Fixed
 

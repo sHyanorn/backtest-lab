@@ -53,6 +53,24 @@ def test_shuffling_future_prices_does_not_change_the_past(cut: int) -> None:
     pd.testing.assert_frame_equal(_upto(run(weights, prices), t), _upto(run(weights, shuffled), t))
 
 
+@pytest.mark.parametrize("cut", CUTS)
+def test_later_prices_and_targets_do_not_change_the_shares_held_today(cut: int) -> None:
+    weights, prices = _market(seed=cut)
+    weights = weights.where(pd.Series(np.arange(N) % 21 == 0, weights.index), axis=0)
+    t = weights.index[cut]
+    later = prices.close.index > t
+    moved = Prices(
+        open=prices.open.mask(pd.Series(later, weights.index), prices.open * 1.2, axis=0),
+        close=prices.close.mask(pd.Series(later, weights.index), prices.close * 0.9, axis=0),
+    )
+    changed = weights.copy()
+    changed.loc[t] = [0.2, -0.3, 0.1]
+    held = run(weights, prices)
+    pd.testing.assert_frame_equal(_upto(held, t), _upto(run(changed, moved), t))
+    # Held from the last target, with nothing traded today
+    assert held.turnover.loc[t] == 0.0 and (held.weights.loc[t] != 0).all()
+
+
 def test_targets_are_held_from_the_next_open() -> None:
     weights, prices = _market(seed=1)
     held = run(weights, prices).weights
