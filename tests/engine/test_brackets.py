@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from backtest_lab.engine import backtest
-from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, run
+from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, run, run_with_takeovers
 from tests.engine.test_lookahead import _upto, _with_orders
 from tests.engine.test_orders import _bits, _market, _random_case
 from tests.factories import synthetic_market
@@ -218,12 +218,12 @@ def _taken_over(bar: tuple[float, ...], loss: float = 0.1) -> Result:
     row = prices.close.index[2]
     own = _run(prices, [0, 1, NAN, NAN, NAN], sl=loss, tp=9.0)
     distance = _column([loss] * 5)
-    return run(
+    return run_with_takeovers(
         _column([1, NAN, NAN, 1, 1]),
         prices,
         ZERO,
+        {row: own},
         orders=Orders(stop_loss=distance, limit=_column([NAN, NAN, 1e-6, NAN, NAN])),
-        takeover={row: own},
     )
 
 
@@ -249,12 +249,12 @@ def test_a_run_that_takes_over_keeps_the_tickers_a_level_sold_flat() -> None:
     prices = _bars((150, 150, 150, 150), (150, 150, 140, 140), (119, 141, 118, 140), QUIET, QUIET)
     own = _run(prices, [1, NAN, NAN, 1, 1], sl=0.1, tp=9.0)
     assert own.weights["A"].tolist() == [1.0, 0.0, 0.0, 0.0]
-    result = run(
+    result = run_with_takeovers(
         _column([NAN, 1, NAN, 1, 1]),
         prices,
         ZERO,
+        {prices.close.index[2]: own},
         orders=Orders(stop_loss=_column([0.1] * 5)),
-        takeover={prices.close.index[2]: own},
     )
     assert result.weights["A"].tolist() == [0.0, 1.0, 0.0, 0.0]
 
@@ -287,7 +287,7 @@ def test_a_run_that_takes_over_goes_on_as_the_other_run(seed: int) -> None:
     for row in rng.choice(np.flatnonzero(empty & holds)[20:], 8, replace=False):
         joined = pd.concat([before.iloc[:row], weights.iloc[row:]])
         taken = {c.index[row]: own}
-        result = run(joined, prices, ZERO, orders=orders, max_leverage=3.0, takeover=taken)
+        result = run_with_takeovers(joined, prices, ZERO, taken, orders=orders, max_leverage=3.0)
         later = own.returns.iloc[row:]
         np.testing.assert_allclose(result.returns.iloc[row:], later, rtol=0, atol=1e-12)
         without = run(joined, prices, ZERO, orders=orders, max_leverage=3.0).returns
@@ -309,12 +309,12 @@ def test_only_the_row_that_takes_over_may_exceed_the_leverage_cap() -> None:
     weights.iloc[0], weights.iloc[1] = [0.0, 1.0], [0.5, 0.5]
     sells = nan.copy()
     taken = {DATES[4]: own}
-    result = run(weights, prices, ZERO, orders=Orders(limit=sells), takeover=taken)
+    result = run_with_takeovers(weights, prices, ZERO, taken, orders=Orders(limit=sells))
     assert result.weights.iloc[4].tolist() == own.at_close.iloc[3].tolist()
     sells.loc[DATES[1], "Y"] = 105.0  # not reached, so Y stays at 1 beside X at 0.5
-    for later in (None, taken):
+    for later in ({}, taken):
         with pytest.raises(ValueError, match=r"gross exposure above 1\.0 on 2024-01-04"):
-            run(weights, prices, ZERO, orders=Orders(limit=sells), takeover=later)
+            run_with_takeovers(weights, prices, ZERO, later, orders=Orders(limit=sells))
 
 
 def test_an_exit_leaves_the_other_tickers_at_their_targets() -> None:

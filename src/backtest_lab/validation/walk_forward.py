@@ -7,7 +7,7 @@ from fractions import Fraction
 import numpy as np
 import pandas as pd
 
-from backtest_lab.engine.backtest import Orders, run
+from backtest_lab.engine.backtest import Orders, run, run_with_takeovers
 from backtest_lab.engine.metrics import ANNUALIZATION, sharpe
 from backtest_lab.strategies import MarketData, strategy_class, strategy_orders
 from backtest_lab.validation.search import Trials
@@ -154,7 +154,7 @@ def walk_forward(
             own = run(weights[i], data.prices, trials.costs, orders=orders[i] if stated else None)
             takeover[price_dates[rows[0]]] = own
     given_orders = Orders(**stitched) if stated else None
-    result = run(targets, data.prices, trials.costs, orders=given_orders, takeover=takeover)
+    result = run_with_takeovers(targets, data.prices, trials.costs, takeover, orders=given_orders)
     # Rows of the stitched OOS series, half-open
     oos_start, oos_stop = bounds[0][1], bounds[-1][2]
     oos = result.returns.loc[dates[oos_start:oos_stop]]

@@ -251,7 +251,6 @@ def run(
     *,
     max_leverage: float = 1.0,
     orders: Orders | None = None,
-    takeover: Mapping[pd.Timestamp, Result] | None = None,
 ) -> Result:
     """Backtest target weights decided at each close and filled at the next open.
 
@@ -274,16 +273,30 @@ def run(
     orders, the days an empty row holds shares are stepped one by one, so 20 tickers
     rebalanced monthly over 8,500 days take about 0.5 s with a stop-loss, where they take
     0.03 s without orders (D066).
+    """
+    return run_with_takeovers(weights, prices, costs, {}, max_leverage=max_leverage, orders=orders)
+
+
+def run_with_takeovers(
+    weights: pd.DataFrame,
+    prices: Prices,
+    costs: Costs,
+    takeover: Mapping[pd.Timestamp, Result],
+    *,
+    max_leverage: float = 1.0,
+    orders: Orders | None = None,
+) -> Result:
+    """`run` for walk-forward analysis, which goes on from other runs' positions (D066).
 
     At the open after each close in `takeover`, the run trades to the weights the result
     given there has at that close, whatever the row, its limit and its stop say, and goes on
     with that result's entry prices and with the tickers a level keeps flat in it. These
-    weights may exceed `max_leverage`. Walk-forward analysis uses it (D066).
+    weights may exceed `max_leverage`.
     """
     check_frames(weights, orders, prices)
     empty = weights.isna().to_numpy()
     valid = ~empty.any(axis=1)
-    taken = {cast(int, weights.index.get_loc(t)): own for t, own in (takeover or {}).items()}
+    taken = {cast(int, weights.index.get_loc(t)): own for t, own in takeover.items()}
     valid[list(taken)] = True
     holds = empty.all(axis=1) & np.logical_or.accumulate(valid)
     holds[list(taken)] = False

@@ -7,7 +7,7 @@ import numpy.typing as npt
 import pandas as pd
 import pytest
 
-from backtest_lab.engine.backtest import Costs, Orders, Prices, run
+from backtest_lab.engine.backtest import Costs, Orders, Prices, run, run_with_takeovers
 from backtest_lab.engine.metrics import ANNUALIZATION, sharpe
 from backtest_lab.strategies import MarketData
 from backtest_lab.validation.search import Grid, run_grid
@@ -161,11 +161,11 @@ def test_each_fold_trades_the_distances_of_its_own_trial(monkeypatch: pytest.Mon
     monkeypatch.setattr("backtest_lab.validation.walk_forward.best_trial", lambda x: next(picks))
     stitched: dict[str, Orders | None] = {}
 
-    def spy(targets: pd.DataFrame, prices: Prices, costs: Costs, **given: Any) -> Any:
-        stitched["orders"] = given["orders"]
-        return run(targets, prices, costs, **given)
+    def spy(*args: Any, orders: Orders | None) -> Any:
+        stitched["orders"] = orders
+        return run_with_takeovers(*args, orders=orders)
 
-    monkeypatch.setattr("backtest_lab.validation.walk_forward.run", spy)
+    monkeypatch.setattr("backtest_lab.validation.walk_forward.run_with_takeovers", spy)
     result = walk_forward(trials, data, is_len=200, oos_len=100, anchored=False)
     assert [w.trial for w in result.windows] == [0, 1, 0]
     orders = stitched["orders"]
