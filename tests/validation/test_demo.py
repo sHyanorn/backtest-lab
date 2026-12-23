@@ -34,6 +34,7 @@ def test_searches_match_the_pre_registration() -> None:
         "blocks": 16,
         "radius": 1,
         "alpha": 0.05,
+        "days_per_year": 252,
     }
 
 

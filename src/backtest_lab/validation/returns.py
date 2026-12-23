@@ -174,9 +174,6 @@ def daily_returns(
             raise ValueError(f"{where}: expected {expected}, got {value}{hint}")
 
     live = ~np.isnan(x)
-    for name, any_value in zip(names, live.any(axis=0), strict=True):
-        if not any_value:
-            raise ValueError(f"column {name!r} is empty")
     started = np.maximum.accumulate(live, axis=0)
     refuse(started & ~live, "a number on every day after the column's first")
     refuse(np.isinf(x), "a finite number")
@@ -185,6 +182,9 @@ def daily_returns(
         x, dates, live = x[1:] / x[:-1] - 1, dates[1:], live[:-1]
     elif percent:
         x = x / 100
+    for name, any_return in zip(names, live.any(axis=0), strict=True):
+        if not any_return:
+            raise ValueError(f"column {name!r} holds no returns")
     first = live.argmax(axis=0)
     start = int(first.max())
     x, dates = x[start:], dates[start:]
@@ -200,9 +200,9 @@ def daily_returns(
         if curve and move[column] > MAX_CASH_RATE:
             raise ValueError(
                 f"column {names[column]!r} stays near its value of the day before, as an equity "
-                "curve does; if it is the value of an account, add --equity"
+                "curve does; if all columns are the values of accounts, add --equity"
             )
-    unit = "" if percent or equity else "; if the file is in percent, add --percent"
+    unit = "" if percent or equity else "; if all columns are in percent, add --percent"
     refuse(x <= -1, "a return above -1, the loss of everything", unit)
     largest = int(move.argmax())
     moves = f"the daily moves of {names[largest]!r} average {move[largest]:.1%}"
@@ -238,6 +238,8 @@ def report_returns(
     Columns named like `fast=10,slow=200`, one for each combination, are read as parameters.
     Without them the sensitivity check is None, as the benchmark is without a column for it.
     """
+    if days_per_year < 1:
+        raise ValueError(f"expected at least one day per year, got {days_per_year}")
     frame = daily_returns(returns, benchmark, percent=percent, equity=equity)
     dates = pd.DatetimeIndex(frame.index)
     yearly = 365.25 * len(dates) / ((dates[-1] - dates[0]).days + 1)

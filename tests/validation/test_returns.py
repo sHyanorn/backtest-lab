@@ -310,6 +310,13 @@ def test_percent_and_equity_are_read_as_said() -> None:
     assert report_returns(account, equity=True).sample.start == DATES[5].date()
 
 
+def test_an_account_with_one_value_holds_no_returns() -> None:
+    account = (1 + _returns(3)).cumprod()
+    account.iloc[:-1, 1] = np.nan
+    with pytest.raises(ValueError, match="column 'b' holds no returns"):
+        report_returns(account, equity=True)
+
+
 def test_moves_that_may_be_percent_are_named() -> None:
     with pytest.warns(UserWarning, match=r"moves of '.' average \d\.\d%; if .* add --percent"):
         report_returns(_returns(3, 0.0007) * 100)  # a short bond fund in percent
@@ -344,7 +351,7 @@ def _set(row: int, column: str, value: float) -> Callable[[pd.DataFrame], pd.Dat
         (_set(20, "b", -2.5), "2010-02-01, column 'b': .* got -2.5; .* add --percent"),
         (lambda f: f[["a"]], "expected a column for every setting you tried, got 1; .* search"),
         (lambda f: f.set_axis(["a", "b", "a"], axis=1), "2 columns are named 'a'"),
-        (lambda f: f.assign(b=np.nan), "column 'b' is empty"),
+        (lambda f: f.assign(b=np.nan), "column 'b' holds no returns"),
         (
             lambda f: f[:1511],
             "the columns share 1,511 days from 2010-01-04; the checks need at least 1,512",
@@ -383,6 +390,8 @@ def test_days_per_year_are_counted_and_compared_with_the_rows() -> None:
         warnings.simplefilter("error")
         report = report_returns(returns, days_per_year=365)
         report_returns(_returns())  # weekdays, about 261 a year
+    with pytest.raises(ValueError, match="at least one day per year, got 0"):
+        report_returns(returns, days_per_year=0)
     assert report.sample.years == DAYS / 365
     assert report.selected.metrics.sharpe == pytest.approx(
         np.sqrt(365 / 252) * np.float64(fewer.selected.metrics.sharpe)
