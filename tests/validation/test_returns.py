@@ -273,7 +273,9 @@ def test_percent_and_equity_are_told_from_returns(kind: str, scale: float) -> No
         with pytest.raises(ValueError, match="add --percent"):
             report_returns(returns * 100)
         for start in (1.0, 100.0, 10_000.0):
-            with pytest.raises(ValueError, match=r"column 'a' .* equity curve .* add --equity"):
+            with pytest.raises(
+                ValueError, match="column 'a' stays near its value of the day before"
+            ):
                 report_returns(start * (1 + returns).cumprod())
     assert report.selected.metrics.model_dump() == pytest.approx(
         summarize(returns[report.selected.params["setting"]])
@@ -287,10 +289,72 @@ def test_percent_without_a_loss_of_one_is_told_by_its_size() -> None:
     assert report_returns(calm, percent=True).sample.n_days == DAYS
 
 
-def test_a_running_total_from_zero_is_an_equity_curve_too() -> None:
-    total = (1 + _returns(3, 0.002)).cumprod() - 1
-    with pytest.raises(ValueError, match="equity curve"):
-        report_returns(total)
+HOLDS = (
+    "; a file holds returns as fractions, or in percent with --percent, or the value of an account "
+    "with --equity; add 1 to a running return from 0, or 100 in percent, and take 1 from growth "
+    "factors"
+)
+STEADY = "stays near its value of the day before, as an account, a running return or interest does"
+LOW = "starts near 0, as no account does"
+UNSTEADY = "stays near 1 without a trend, as growth factors do"
+
+
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [
+        ("running return", {"": STEADY, "percent": STEADY, "equity": LOW}),
+        ("growth factors", {"": UNSTEADY, "percent": UNSTEADY, "equity": UNSTEADY}),
+        ("interest in percent", {"": STEADY, "equity": LOW}),
+        ("index of 100 a day", {"equity": "jumps from day to day, as no account does"}),
+    ],
+)
+def test_no_option_makes_a_report_of_values_it_does_not_fit(
+    kind: str, said: dict[str, str]
+) -> None:
+    returns = _returns(3)
+    interest = 0.01 + 0.004 * np.sin(np.linspace(0, 9, DAYS))
+    values = {
+        "running return": ((1 + returns + 0.002).cumprod() - 1)[60:],
+        "growth factors": 1 + returns,
+        "interest in percent": 0.02 * returns.add(interest * 50, axis=0),
+        "index of 100 a day": 100 * (1 + returns),
+    }[kind]
+    for option, looks in said.items():
+        with pytest.raises(ValueError) as error:
+            report_returns(values, percent=option == "percent", equity=option == "equity")
+        first, last = (f"{values['a'].iloc[i]:g}" for i in (0, -1))
+        shown = f", with {first} on the first day and {last} on the last"
+        assert str(error.value) == f"column 'a' {looks}{shown}{HOLDS}"
+
+
+def test_an_account_that_reaches_zero_is_told_what_a_file_holds() -> None:
+    with pytest.raises(ValueError, match=r"above 0, got -.*; a file holds returns as fractions"):
+        report_returns((1 + _returns(3)).cumprod() - 1, equity=True)
+
+
+def test_a_column_in_another_unit_is_named_with_its_size() -> None:
+    frame = _returns(4)
+    size = 100 * frame.std()
+    mixed = (frame * 100).assign(d=frame["d"])
+    text = f"'d' varies by {size['d'] / 100:.2g}% a day and the column in the middle by "
+    with pytest.warns(UserWarning, match=text + r"\S+%; all columns need one unit"):
+        report_returns(mixed, "d", percent=True)
+    small = frame.mul([1, 1, 1, 0.09])  # as a money fund beside a stock
+    with pytest.warns(UserWarning, match="'d' varies by"):
+        report_returns(small)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        report_returns(frame.mul([1, 1, 1, 0.2]).assign(c=0.0001), "c")  # cash does not vary
+
+
+def test_a_yearly_return_no_history_has_is_named() -> None:
+    bonds = _returns(3, 0.0002).add(0.0001) * 100  # 2.6% a year, in percent
+    with pytest.warns(UserWarning, match=r"'.' returns 1,\d\d\d% a year, .* unit; a file holds"):
+        report_returns(bonds)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        report_returns(bonds, percent=True)
+        report_returns(_returns(3, 0.037).add(0.0035))  # the best of the coins' years
 
 
 def test_a_column_of_interest_or_without_trades_is_returns() -> None:
