@@ -9,17 +9,26 @@ The reference for testing a strategy of your own: first with the returns of any 
 - **The first column** is the date as YYYY-MM-DD, under any name. A time after it is cut off.
 - **Every other column** is a setting you tried, with its daily returns after costs as fractions: 0.012 is 1.2%. Include the settings that did badly, since the checks measure how much of the best result the search itself explains. They count these columns and no others.
 - **A setting that starts later** has empty fields until then. The report uses the days that all columns share, at least 1,512.
+- **A day without a position** is a row of 0. Yearly figures are wrong in a file without these days.
 - **Names** like `fast=10,slow=200`, one for every combination of the values, are read as parameters, and parameter sensitivity is judged. With other names the verdict is of the other seven checks.
 
 | Option | Effect |
 |---|---|
 | `--benchmark COLUMN` | This column is the benchmark: it is no setting, and the report compares the best setting with it and gives [the p-values](#the-p-values) |
 | `--percent` | 1.2 in the file is 1.2% |
-| `--equity` | The file holds the values of an account |
+| `--equity` | The file holds the values of an account. Add 1 to a running return that starts at 0, or 100 if it is in percent |
 | `--days-per-year N` | Yearly figures count N days, 252 without the option. Use 365 for a market open every day. No verdict depends on it |
 | `--json FILE` | Writes the whole report ([REPORT.md](REPORT.md)) |
 
-A file that would give a wrong report is refused with a line that names the place, such as a repeated date, an empty field between two values or a daily return of -1 or less. Percent and equity curves are told from fractions by their size and course, and returns that could be either are read as fractions, with a note (D076). Log returns look like simple ones, so convert them with `numpy.expm1` first.
+A file that would give a wrong report is refused with a line that names the place, such as a repeated date, an empty field between two values or a daily return of -1 or less. So are values that do not fit the option given, such as an account without `--equity`, or growth factors, which need 1 subtracted (D076, D077).
+
+A note above the verdict names what may be wrong: a column that moves over 10 times more or less than the middle one, a yearly return above 400%, days left out (D078), or a setting with the name of a benchmark (D079).
+
+Three mistakes can pass without a note, so compare the yearly return and volatility with what you expect:
+
+- Returns of bond and bill funds in percent can be as small as fractions. A fund that earns 1% a year shows 170% without `--percent`.
+- A running return that stays above 0 can look like an account.
+- Log returns look like simple ones. Convert them with `numpy.expm1` first.
 
 In Python, `report_returns(frame, "SPY")` from `backtest_lab.validation.returns` takes a DataFrame with the dates as its index and gives [the report](#the-report). `percent`, `equity` and `days_per_year` are its arguments.
 
