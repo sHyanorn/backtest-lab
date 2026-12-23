@@ -23,7 +23,7 @@ from backtest_lab.validation.snooping import compare
 from tests.factories import synthetic_market
 
 DAYS = 1600
-DATES = pd.bdate_range("2010-01-04", periods=DAYS)
+DATES = pd.bdate_range("2010-01-04", periods=DAYS).as_unit("us")  # as files are read
 GRIDS = {
     "ma_crossover": Grid.of(
         {"fast": [5, 10, 20], "slow": [40, 60, 100], "allow_short": [False, True]}
