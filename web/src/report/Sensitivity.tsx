@@ -1,7 +1,7 @@
 import { Columns, type Column } from '../charts/Columns.tsx'
 import { HeatGrid, HeatLegend } from '../charts/HeatGrid.tsx'
 import { num, paramText, pct } from '../format.ts'
-import type { Report } from '../report.gen.ts'
+import type { Report } from '../data.ts'
 import { Verdict } from './Verdict.tsx'
 import { TableToggle } from '../TableToggle.tsx'
 

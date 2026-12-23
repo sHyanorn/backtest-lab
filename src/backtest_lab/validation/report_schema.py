@@ -12,6 +12,9 @@ from pydantic import BaseModel, ConfigDict
 from backtest_lab.validation.search import Param
 
 SCHEMA_VERSION: Final = "1.3"
+# A report from returns alone: a part it cannot have is null, and its benchmark has
+# p-values (D075).
+RETURNS_VERSION: Final = "1.4"
 
 type Verdict = Literal["green", "yellow", "red"]
 # A check that would pass on too few independent trials has no colour (D041).
@@ -79,10 +82,24 @@ class Benchmark(_Model):
     difference: Difference
 
 
+class PValues(_Model):
+    """Hansen's consistent SPA p-values of every setting against the benchmark (METHODS.md
+    Section 8)."""
+
+    sharpe_difference: float
+    mean_difference: float
+
+
+class TestedBenchmark(Benchmark):
+    """The benchmark of a report from returns alone, tested against every setting (1.4)."""
+
+    p_values: PValues
+
+
 class Overall(_Model):
     verdict: Verdict  # the worst among the checks; one that is not assessable counts as yellow
     summary: str
-    benchmark_summary: str
+    benchmark_summary: str | None  # null without a benchmark
 
 
 class Check(_Model):
@@ -275,7 +292,7 @@ class Checks(_Model):
     deflated_sharpe: DeflatedSharpeCheck
     track_record: TrackRecordCheck
     min_backtest_length: MinBacktestCheck
-    sensitivity: SensitivityCheck
+    sensitivity: SensitivityCheck | None  # null when no parameter could be read (1.4)
 
 
 class Curve(_Model):
@@ -287,17 +304,20 @@ class Series(_Model):
     frequency: Literal["weekly"]
     dates: list[date]  # last trading date of each week
     selected: Curve
-    benchmark: Curve
+    benchmark: Curve | None
 
 
 class Report(_Model):
-    schema_version: Literal["1.0", "1.1", "1.2", "1.3"]  # 1.0: the frozen demo reports (D032)
+    schema_version: Literal[
+        "1.0", "1.1", "1.2", "1.3", "1.4"
+    ]  # 1.0: the frozen demo reports (D032)
     strategy: StrategyInfo
     sample: Sample
-    costs: CostInfo
-    cash_rate: float | str = 0.0  # daily rate or series id (D052); absent before 1.2
+    costs: CostInfo | None  # null when the returns come from elsewhere (1.4)
+    # Daily rate or series id (D052); absent before 1.2, null in 1.4
+    cash_rate: float | str | None = 0.0
     selected: Selected
-    benchmark: Benchmark
+    benchmark: TestedBenchmark | Benchmark | None
     overall: Overall
     checks: Checks
     series: Series

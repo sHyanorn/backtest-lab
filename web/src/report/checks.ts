@@ -1,5 +1,6 @@
 import { MISSING, num, pct, prob, years } from '../format.ts'
-import type { CheckVerdict, Checks, Report } from '../report.gen.ts'
+import type { Report } from '../data.ts'
+import type { CheckVerdict, Checks } from '../report.gen.ts'
 
 export type CheckKey = keyof Checks
 

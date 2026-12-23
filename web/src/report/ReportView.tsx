@@ -1,6 +1,6 @@
 import { EquityChart, Legend, type Line } from '../charts/EquityChart.tsx'
 import { settingText } from '../format.ts'
-import type { Report } from '../report.gen.ts'
+import type { Report } from '../data.ts'
 import { CheckCards } from './CheckCards.tsx'
 import { Overview } from './Overview.tsx'
 import { Sensitivity } from './Sensitivity.tsx'

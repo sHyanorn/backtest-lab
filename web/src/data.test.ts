@@ -81,6 +81,13 @@ describe('loading', () => {
     )
   })
 
+  it('rejects a report from returns alone, which has no costs', () => {
+    const report = committed('demo/momentum.json') as Record<string, unknown>
+    expect(() =>
+      asReport({ ...report, schema_version: '1.4', costs: null }),
+    ).toThrow('report has no costs')
+  })
+
   it.each(['checks', 'series'])(
     'names the missing %s when a report lacks it',
     (key) => {

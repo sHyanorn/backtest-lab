@@ -1,6 +1,19 @@
-import type { Report } from './report.gen.ts'
+import type { Report as AnyReport } from './report.gen.ts'
 
-export type { Report }
+type Present<T> = { [K in keyof T]: NonNullable<T[K]> }
+
+/** A report by the engine, which has every part; one from returns alone lacks some and is
+ * not shown here (D075). */
+export type Report = Omit<
+  AnyReport,
+  'costs' | 'cash_rate' | 'benchmark' | 'checks' | 'series'
+> & {
+  costs: NonNullable<AnyReport['costs']>
+  cash_rate?: NonNullable<AnyReport['cash_rate']>
+  benchmark: NonNullable<AnyReport['benchmark']>
+  checks: Present<AnyReport['checks']>
+  series: Present<AnyReport['series']>
+}
 
 /** The pre-registered searches in results/demo (D021), in story order. */
 export const DEMOS = [

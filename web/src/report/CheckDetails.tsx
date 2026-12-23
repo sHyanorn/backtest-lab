@@ -1,7 +1,7 @@
 import { useRef, type ReactNode } from 'react'
 import { Columns } from '../charts/Columns.tsx'
 import { count, date, num, pct, settingText, trialParams } from '../format.ts'
-import type { Report } from '../report.gen.ts'
+import type { Report } from '../data.ts'
 import type { CheckKey } from './checks.ts'
 import { TableToggle } from '../TableToggle.tsx'
 
