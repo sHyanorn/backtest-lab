@@ -61,13 +61,18 @@ def test_report_prints_every_part_and_writes_the_whole(
 def test_report_says_what_it_leaves_out_and_how_to_get_it(
     returns: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["report", str(returns)]) == 0  # SPY is a setting without a parameter's name
+    assert main(["report", str(returns)]) == 0
     lines = _lines(capsys.readouterr().out)
     assert lines[0].startswith("returns.csv: 5 settings")
+    assert lines[1] == (
+        "Note: column 'SPY' is read as a setting of the strategy; if it is a benchmark, name it "
+        "with --benchmark or leave it out"
+    )
     (left_out,) = [line for line in lines if line.startswith("Parameter sensitivity")]
     assert left_out.startswith("Parameter sensitivity: left out. It needs a column named like")
-    assert (
-        lines[-1].startswith("For p-values against a benchmark, add") and "--benchmark" in lines[-1]
+    assert lines[-1] == (
+        "All 5 columns are read as settings of the strategy, none as a benchmark. For p-values "
+        "against one, name its column with --benchmark"
     )
     assert not any(line.startswith("p-values") for line in lines)
 

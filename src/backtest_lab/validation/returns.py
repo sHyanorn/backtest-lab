@@ -3,6 +3,7 @@ tried (docs/GUIDE.md, D075)."""
 
 import csv
 import math
+import re
 import warnings
 from collections import Counter
 from collections.abc import Sequence
@@ -44,6 +45,12 @@ HOLDS = (
 )
 # How far the rows of a year may be from the days a year that yearly figures count (D078)
 ROWS_TOLERANCE = 0.1
+
+# Names of a benchmark in lower case, without spaces and signs: `Buy & hold`, `^GSPC`
+BENCHMARKS = (
+    "benchmark bench market buyandhold buyhold bh hold spy voo ivv vti qqq iwm dia acwi urth "
+    "sp500 spx gspc ndx nasdaq100 ixic dji djia rut russell2000 msciworld"
+)
 
 SWITCHES = (
     " The cost of a switch from one setting to the next is not in these returns, so it is not "
@@ -292,15 +299,15 @@ def report_returns(
     yearly = 365.25 * len(dates) / ((dates[-1] - dates[0]).days + 1)
     ends = dates[dates <= dates[-1] - pd.Timedelta(days=365)] + pd.Timedelta(days=365)
     rows = dates.searchsorted(ends, side="right") - np.arange(1, len(ends) + 1)
+    since = dates[int(rows.argmin())]
     if (
         yearly > (1 + ROWS_TOLERANCE) * days_per_year
         or rows.min() < (1 - ROWS_TOLERANCE) * days_per_year
     ):
         warnings.warn(
             f"the file has about {yearly:.0f} rows a year ({rows.min()} in the year after "
-            f"{dates[int(rows.argmin())]:%Y-%m-%d}) and yearly figures count {days_per_year}; a day "
-            "without a position needs a row of 0, and --days-per-year is for a market open on "
-            "other days",
+            f"{since:%Y-%m-%d}) and yearly figures count {days_per_year}; a day without a position "
+            "needs a row of 0, and --days-per-year is for a market open on other days",
             stacklevel=2,
         )
     growth = np.expm1(np.log1p(frame).mean() * days_per_year)
@@ -311,6 +318,13 @@ def report_returns(
             stacklevel=2,
         )
     held = None if benchmark is None else frame.pop(benchmark)
+    for name in frame.columns:
+        if re.sub(r"[\W_]", "", name).lower() in BENCHMARKS.split():
+            warnings.warn(
+                f"column {name!r} is read as a setting of the strategy; if it is a benchmark, name "
+                "it with --benchmark or leave it out",
+                stacklevel=2,
+            )
     grid, order = read_grid(list(frame.columns))
     tried = frame.iloc[:, order]
     x = np.asfortranarray(tried.to_numpy(dtype=np.float64))  # as run_grid holds it
