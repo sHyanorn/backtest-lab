@@ -455,7 +455,9 @@ def test_a_benchmark_the_file_lacks_or_a_lone_setting_beside_it_is_refused() -> 
 
 def test_days_per_year_are_counted_and_compared_with_the_rows() -> None:
     returns = _returns().set_axis(pd.date_range("2015-01-01", periods=DAYS))
-    with pytest.warns(UserWarning, match="about 365 rows a year and yearly figures count 252"):
+    with pytest.warns(
+        UserWarning, match=r"about 365 rows a year \(.*\) and yearly figures count 252"
+    ):
         fewer = report_returns(returns)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -467,6 +469,22 @@ def test_days_per_year_are_counted_and_compared_with_the_rows() -> None:
     assert report.selected.metrics.sharpe == pytest.approx(
         np.sqrt(365 / 252) * np.float64(fewer.selected.metrics.sharpe)
     )
+
+
+def test_days_left_out_are_noted_whatever_the_days_per_year() -> None:
+    long = _returns().set_axis(pd.bdate_range("2010-01-04", periods=DAYS))
+    more = pd.concat([long, long.set_axis(pd.bdate_range("2016-02-22", periods=DAYS))])
+    flat = np.random.default_rng(0).random(len(more) // 20).repeat(20)  # runs of 20 days
+    for kept, rows in ((flat > 0.12, 252), (flat > 0.44, 252), (flat > 0.44, 150)):
+        with pytest.warns(UserWarning, match="a day without a position needs a row of 0, and --d"):
+            report_returns(more[kept], days_per_year=rows)
+    year = (more.index < "2015-01-01") | (more.index > "2015-12-31")
+    with pytest.warns(UserWarning, match=r"\(\d in the year after 201\d-\d\d-\d\d\)"):
+        report_returns(more[year])
+    holidays = np.arange(len(more)) % 11 != 0  # 9% of weekdays, as in Shanghai's worst year
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        report_returns(more[holidays])
 
 
 # The file

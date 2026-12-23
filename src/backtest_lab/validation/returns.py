@@ -42,8 +42,8 @@ HOLDS = (
     "with --equity; add 1 to a running return from 0, or 100 in percent, and take 1 from growth "
     "factors"
 )
-# How far the rows a year may be from the days a year that yearly figures count
-ROWS_TOLERANCE = 0.15
+# How far the rows of a year may be from the days a year that yearly figures count (D078)
+ROWS_TOLERANCE = 0.1
 
 SWITCHES = (
     " The cost of a switch from one setting to the next is not in these returns, so it is not "
@@ -290,10 +290,17 @@ def report_returns(
     frame = daily_returns(returns, benchmark, percent=percent, equity=equity)
     dates = pd.DatetimeIndex(frame.index)
     yearly = 365.25 * len(dates) / ((dates[-1] - dates[0]).days + 1)
-    if abs(yearly / days_per_year - 1) > ROWS_TOLERANCE:
+    ends = dates[dates <= dates[-1] - pd.Timedelta(days=365)] + pd.Timedelta(days=365)
+    rows = dates.searchsorted(ends, side="right") - np.arange(1, len(ends) + 1)
+    if (
+        yearly > (1 + ROWS_TOLERANCE) * days_per_year
+        or rows.min() < (1 - ROWS_TOLERANCE) * days_per_year
+    ):
         warnings.warn(
-            f"the file has about {yearly:.0f} rows a year and yearly figures count "
-            f"{days_per_year}; --days-per-year sets another count",
+            f"the file has about {yearly:.0f} rows a year ({rows.min()} in the year after "
+            f"{dates[int(rows.argmin())]:%Y-%m-%d}) and yearly figures count {days_per_year}; a day "
+            "without a position needs a row of 0, and --days-per-year is for a market open on "
+            "other days",
             stacklevel=2,
         )
     growth = np.expm1(np.log1p(frame).mean() * days_per_year)
