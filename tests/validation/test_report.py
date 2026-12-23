@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pytest
 
@@ -38,13 +39,14 @@ from backtest_lab.validation.report import (
     stated,
     worst,
 )
-from backtest_lab.validation.report_schema import CheckVerdict, Report, json_schema
+from backtest_lab.validation.report_schema import CheckVerdict, Report, Verdict, json_schema
 from backtest_lab.validation.search import Grid, Trials, run_grid
 from backtest_lab.validation.selection import best_trial, ranking_daily_sharpe
 from backtest_lab.validation.sensitivity import sensitivity
 from backtest_lab.validation.sharpe_stats import (
     average_correlation,
     deflated_sharpe_ratio,
+    dsr_inputs,
     effective_trials,
     mean_squared_correlation,
     min_backtest_length,
@@ -468,6 +470,72 @@ def test_overall_summary_names_the_checks_that_cannot_be_assessed(
     }
     overall = overall_summary(report.checks.model_copy(update=changed))
     assert overall == ("yellow", summary)
+
+
+TELL_MORE = (
+    " The settings may be equally good or equally lucky, and the p-values against buy and "
+    "hold tell more."
+)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "summary"),
+    [
+        (
+            "red",
+            "1 of 8 checks fails (Probability of backtest overfitting): picking the best "
+            "setting added little or nothing over picking any of them." + TELL_MORE,
+        ),
+        (
+            "yellow",
+            "No check fails, but 1 of 8 is borderline (Probability of backtest overfitting): "
+            "picking the best setting may have added little over picking any of them." + TELL_MORE,
+        ),
+    ],
+)
+def test_pbo_alone_does_not_call_the_performance_an_artefact(
+    verdict: Verdict, summary: str
+) -> None:
+    # PBO is high as well when all settings are about equally good (METHODS Section 4).
+    _, _, report = _ma_case()
+    changed = {
+        key: check.model_copy(update={"verdict": verdict if key == "pbo" else "green"})
+        for key, check in report.checks
+    }
+    checks = report.checks.model_copy(update=changed)
+    assert overall_summary(checks) == (verdict, summary)
+    holdout = checks.holdout.model_copy(update={"verdict": verdict})
+    both = overall_summary(checks.model_copy(update={"holdout": holdout}))
+    assert both[0] == verdict and TELL_MORE not in both[1]
+
+
+def _dsr_summary(x: npt.NDArray[np.float64]) -> str:
+    """The DSR summary of a report on the trials `x`."""
+    m, variance = dsr_inputs(x)
+    rho, squared = average_correlation(x), mean_squared_correlation(x)
+    n = x.shape[1]
+    estimates = effective_trials(rho, n), effective_trials(squared, n)
+    counts = report_module._TrialCounts(n, *estimates, fewest=min(estimates))
+    return report_module._dsr_check(m, variance, counts, rho, len(x), "").summary
+
+
+def test_the_dsr_summary_calls_the_bar_luck_only_while_the_spread_is_that_of_luck() -> None:
+    # METHODS Section 5: settings of the same true Sharpe ratio, half of it shared risk, then
+    # the same with a second grid that loses.
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        common = rng.standard_normal((2520, 1))
+        x = 0.01 * (common + rng.standard_normal((2520, 40))) / math.sqrt(2) + 0.0005
+        assert "expected from the luckiest of them by chance is" in _dsr_summary(x)
+        x[:, 20:] -= 0.0015
+        summary = _dsr_summary(x)
+        assert "by chance" not in summary
+        found = re.search(
+            r"true Sharpe ratio beats the bar of (\d\.\d\d) is .+%\. The settings differ by more "
+            r"than luck explains, which raises the bar: luck alone would put it at (\d\.\d\d)\.$",
+            summary,
+        )
+        assert found is not None and float(found[1]) >= 2 * float(found[2])
 
 
 def test_sensitivity_without_neighbours_cannot_be_assessed() -> None:
