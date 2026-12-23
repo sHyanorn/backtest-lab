@@ -14,6 +14,7 @@ import pandas as pd
 import yfinance as yf
 
 from backtest_lab.data.fetch import FetchError, with_retries
+from backtest_lab.data.quality import require_daily
 from backtest_lab.data.store import PRICE_COLUMNS, price_file, write_parquet_together
 
 EXCHANGE_TZ = ZoneInfo("America/New_York")
@@ -35,9 +36,6 @@ CSV_COLUMNS = ("date", "open", "high", "low", "close")
 CSV_OPTIONAL = ("volume", "adj close")
 # yfinance's prices allow for these; a split is only looked at to see that they do.
 CSV_IGNORED = ("dividends", "stock splits", "capital gains")
-
-# The median days between rows from which a file does not hold daily bars (D073)
-MIN_DAYS_APART = 5
 
 type Fetcher = Callable[[str, date | None, date], pd.DataFrame]
 
@@ -162,12 +160,10 @@ def read_csv(path: Path) -> pd.DataFrame:
     kept = [name for name in names if name not in ("date", *CSV_IGNORED)]
     df = pd.DataFrame(bars, columns=kept, dtype="float64")
     df.index = pd.DatetimeIndex(dates, name="date").as_unit("us")
-    apart = df.index.to_series().diff().dt.days.median()
-    if apart >= MIN_DAYS_APART:
-        raise ValueError(
-            f"{path}: expected one row per trading day, got rows that are mostly {apart:.0f} days "
-            "apart, as weekly or monthly bars are"
-        )
+    try:
+        require_daily(df.index)
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from None
     if "adj close" in df:
         factor = df["adj close"] / df["close"]
         for name in ("open", "high", "low"):

@@ -7,7 +7,6 @@ from typing import Literal, Protocol, runtime_checkable
 import numpy as np
 import pandas as pd
 
-from backtest_lab.data.macro import cash_rate, published
 from backtest_lab.engine.backtest import Costs, Orders, Prices, Result, check_frames, run
 
 # The most closes at which a setting is recomputed on the data known then (D064)
@@ -44,6 +43,8 @@ class MarketData:
 
     def macro_as_of(self, series_id: str) -> pd.Series:
         """Newest observation whose available_date is on or before each price date."""
+        from backtest_lab.data.macro import published  # loads yfinance and DuckDB
+
         newest = published(self.macro[series_id], pd.DatetimeIndex(self.prices.close.index))
         return newest["value"].rename(series_id)
 
@@ -70,6 +71,8 @@ class MarketData:
             return replace(self, prices=replace(self.prices, cash_rate=rate))
         if rate not in self.macro:
             raise ValueError(f"no macro data for {rate!r}")
+        from backtest_lab.data.macro import cash_rate  # loads yfinance and DuckDB
+
         rates = cash_rate(rate, self.macro[rate], pd.DatetimeIndex(self.prices.close.index))
         return replace(self, prices=replace(self.prices, cash_rate=rates))
 

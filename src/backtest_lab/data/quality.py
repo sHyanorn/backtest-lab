@@ -18,6 +18,8 @@ SPLIT_TOL = 0.05  # how near a log return is to a split's to name the split (D07
 GAP_SHARE = 0.5  # a date is a trading day if at least this share of live tickers has a bar
 # Weekdays in a row without a bar that make a gap in an import with no stored prices (D050)
 GAP_WEEKDAYS = 3
+# The median days between rows from which a file does not hold daily rows (D073)
+MIN_DAYS_APART = 5
 # Macro series older than this (days before the latest price date) are flagged.
 MACRO_MAX_AGE = {"daily": 7, "monthly": 75}
 
@@ -34,6 +36,16 @@ class Issue:
     symbol: str
     date: str | None
     detail: str
+
+
+def require_daily(dates: pd.DatetimeIndex) -> None:
+    """Raise ValueError if rows on `dates` are weekly or monthly."""
+    apart = dates.to_series().diff().dt.days.median()
+    if apart >= MIN_DAYS_APART:
+        raise ValueError(
+            f"expected one row per trading day, got rows that are mostly {apart:.0f} days "
+            "apart, as weekly or monthly bars are"
+        )
 
 
 def _dates(idx: pd.Index) -> list[str]:
