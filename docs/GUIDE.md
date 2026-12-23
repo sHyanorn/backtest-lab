@@ -6,7 +6,7 @@ The reference for testing a strategy of your own, in the order of use. It builds
 
 `python -m backtest_lab.data.update --csv FILE...` stores each file's bars in `data/` under the ticker its name gives: `XYZ.csv` is XYZ.
 
-- Files written by yfinance's `Ticker.history()` with its default settings have the format. Their last row has no prices while the day is open, and is left out with a warning.
+- Files written by yfinance's `Ticker.history()` with its default settings have the format. Their last row has no close while the day is open, and is left out with a warning.
 - Any other needs the columns date, open, high, low, close and optionally volume, in any order and case, then one row per trading day, oldest first, with the date as YYYY-MM-DD and plain numbers, without currency signs or thousands separators. Beyond these, `Adj Close` and yfinance's dividend and split columns, a column is refused.
 - Prices must be adjusted for splits and dividends, or come with an `Adj Close` column to adjust them by. The warning of a jump names the split it may come from.
 - Rows are days: a file of weekly or monthly bars is refused. Yearly figures count 252 rows a year, so prices with a bar on every day, such as BTC-USD, import with a warning: a CAGR of 45.8% shows as 29.7%, and volatility and Sharpe ratios are 1.2 times what a report shows. The verdicts and p-values stay the same.

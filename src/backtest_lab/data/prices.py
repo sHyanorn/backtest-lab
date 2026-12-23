@@ -83,8 +83,8 @@ def read_csv(path: Path) -> pd.DataFrame:
     adj close, in any order and case; the dividends, stock splits and capital gains that
     yfinance adds are ignored. Each row is a trading day, oldest first, with the date as
     YYYY-MM-DD, a time of 00:00 and a zone after it cut off, and a number in every other
-    field; blank rows are skipped, and a last row without any price, as yfinance writes for
-    a day that is still open, is NaN. With an adj close, the open, high and low are adjusted
+    field; blank rows are skipped, and a last row without a close, as yfinance writes for a
+    day that is still open, is NaN. With an adj close, the open, high and low are adjusted
     by its ratio to the close and the close is the adjusted one; without, prices are used as
     given, and a file whose close moves by the ratio of a split on its day is refused, as are
     weekly and monthly bars.
@@ -136,7 +136,7 @@ def read_csv(path: Path) -> pd.DataFrame:
         if dates and day <= dates[-1]:
             refuse(row_number, f"a date after {dates[-1]}, got {text!r}")
         dates.append(day)
-        if row_number == last and not any(fields.get(n) for n in (*CSV_COLUMNS[1:], "adj close")):
+        if row_number == last and not fields["close"]:
             bars.append({})
             continue
         bar = {}

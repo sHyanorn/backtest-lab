@@ -525,10 +525,11 @@
 
 ## D073 What an import leaves out, refuses and names
 - Date: 2026-12-23
-- `Ticker.history()` writes a last row with a volume and no prices while the day is open, and the import refused the file. A last row whose prices are all empty is now left out with a warning that names its date; an empty price anywhere else is still an error
+- `Ticker.history()` writes a last row with a volume and no prices while the day is open, and the import refused the file. With `auto_adjust=False` that row has an open, high and low and no close. A last row without a close is now left out with a warning that names its date; an empty price anywhere else is still an error
 - The package counts 252 rows a year, so prices with a bar on every day show yearly figures that are too small: a CAGR of 29.7% for BTC-USD where 45.8% is right. A file with more than 1.15 rows per weekday, about 300 a year, now gives one warning that says so. Counting weekdays keeps a short file of daily bars without a warning. The verdicts and p-values do not depend on the count
+- A ticker with bars at weekends no longer sets the trading days of one without: SPY imported with BTC-USD had a gap warning for every weekend. Each is compared with tickers of its own kind
 - A file whose rows are 5 days apart or more by the median is refused, since weekly and monthly bars gave a warning for each missing weekday and then a report
-- A jump whose log return is within 0.05 of that of a 2:1, 3:1, 3:2, 4:1, 5:1 or 10:1 split, or of a reverse one, names the split in its warning. A true move of that size is named too, hence "possibly"
+- A jump whose log return is within 0.05 of that of a 2:1, 3:1, 3:2, 4:1, 5:1, 7:1, 10:1 or 20:1 split, or of a reverse one, names the split in its warning. A true move of that size is named too, hence "possibly"
 
 ## D074 How strong a setting must be to pass
 - Date: 2026-12-23
