@@ -11,9 +11,9 @@ Results are those of 0.2.0 on the same versions of the dependencies.
 ### Changed
 
 - The package takes a range of versions of each dependency, pandas from 2.2.3 on, where 0.2.0 needed one exact version of each. An install keeps the versions you have within the ranges (9b4a9ca; D070)
-- When the probability of backtest overfitting is the only check that is red or yellow, the report says that picking the best setting added little over picking any of them, where it called the performance a likely artefact of the search. PBO is high as well when all settings are about equally good. Verdicts are unchanged (ed78ff4; D071)
-- The deflated Sharpe ratio's summary says when the settings differ by more than luck, which raises its bar, as a poor grid in the same ledger does, and states what luck alone would give, where it called the whole bar luck. The figures are unchanged (ed78ff4; D072)
-- A CSV import refuses weekly and monthly bars, warns of prices with more than about 300 rows a year, such as BTC-USD, whose yearly figures come out too small, and names the split a jump may come from (86ae230; D073)
+- When the probability of backtest overfitting is the only check that is red or yellow, the report says that picking the best setting added little over picking any of them, where it called the performance a likely artefact of the search. PBO is high as well when all settings are about equally good. The guide shows how to get the p-values the sentence names, for a sweep of the dashboard too. Verdicts are unchanged (ed78ff4, fc1fb83; D071)
+- The deflated Sharpe ratio's summary says when the settings differ by more than luck usually explains, which raises its bar, as a poor grid in the same ledger does, and states what luck alone would give, where it called the whole bar luck. The figures are unchanged (ed78ff4, fc1fb83; D072)
+- A CSV import refuses weekly and monthly bars, warns of prices with more than about 300 rows a year, such as BTC-USD, whose yearly figures come out too small, and names the split a jump may come from. A ticker with bars at weekends gives the others no gap warnings (86ae230, d70add5; D073)
 
 ### Added
 
@@ -23,7 +23,7 @@ Results are those of 0.2.0 on the same versions of the dependencies.
 
 ### Fixed
 
-- A CSV import takes the file yfinance's `Ticker.history()` writes while the day is open: its last row, which has no prices, is left out with a warning, where the file was refused (86ae230; D073)
+- A CSV import takes the file yfinance's `Ticker.history()` writes while the day is open: its last row, which has no close, is left out with a warning, where the file was refused (86ae230, d70add5; D073)
 - `build_report` takes a strategy whose weights are True and False, as `run_grid` does, where it stopped with a pandas error (c6ba470)
 
 ## [0.2.0] - 2026-12-23
