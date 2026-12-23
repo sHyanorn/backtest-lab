@@ -92,7 +92,7 @@ def test_a_note_stands_under_the_first_line(
 ) -> None:
     assert main(["report", str(returns), "--days-per-year", "365"]) == 0
     captured = capsys.readouterr()
-    note = "Note: the file has about 261 rows a year and yearly figures count 365"
+    note = "Note: the file has about 261 rows a year (260 in the year after 20"
     assert _lines(captured.out)[1].startswith(note)
     assert captured.err == ""
 
