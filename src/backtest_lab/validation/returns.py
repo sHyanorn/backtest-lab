@@ -16,7 +16,7 @@ import pandas as pd
 
 from backtest_lab.data.quality import require_daily
 from backtest_lab.engine.backtest import MAX_CASH_RATE
-from backtest_lab.engine.metrics import ANNUALIZATION
+from backtest_lab.engine.metrics import ANNUALIZATION, ZERO_TOL
 from backtest_lab.validation import report_schema as rs
 from backtest_lab.validation.report import Settings, assemble, walk_forward_check
 from backtest_lab.validation.search import Grid, Param
@@ -31,6 +31,17 @@ CURVE_CORRELATION = 0.7
 PERCENT_MOVE = 0.08
 # From here to PERCENT_MOVE a file can be either, so it is read as it is, with a warning
 LARGE_MOVE = 0.035
+# Lines that no file of a strategy's settings crosses in its right unit (D077): the middle one of
+# its accounts starts below the first and ends above 1, a column moves this many times more or
+# less than the middle one, and a yearly return is above the last.
+ACCOUNT_START = 0.3
+UNITS_APART = 10
+YEARLY_RETURN = 4.0
+HOLDS = (
+    "; a file holds returns as fractions, or in percent with --percent, or the value of an account "
+    "with --equity; add 1 to a running return from 0, or 100 in percent, and take 1 from growth "
+    "factors"
+)
 # How far the rows a year may be from the days a year that yearly figures count
 ROWS_TOLERANCE = 0.15
 
@@ -163,7 +174,7 @@ def daily_returns(
             f"expected a column for every setting you tried, got {settings}; the checks ask how "
             "much of the best result the search itself explains, so they need the others too"
         )
-    x = values.to_numpy(dtype=np.float64, na_value=np.nan)
+    x = given = values.to_numpy(dtype=np.float64, na_value=np.nan)
 
     def refuse(cells: npt.NDArray[np.bool_], expected: str, hint: str = "") -> None:
         """Name the first of `cells`, if there is one."""
@@ -178,7 +189,7 @@ def daily_returns(
     refuse(started & ~live, "a number on every day after the column's first")
     refuse(np.isinf(x), "a finite number")
     if equity:
-        refuse(x <= 0, "the value of an account, above 0")
+        refuse(x <= 0, "the value of an account, above 0", HOLDS)
         x, dates, live = x[1:] / x[:-1] - 1, dates[1:], live[:-1]
     elif percent:
         x = x / 100
@@ -195,22 +206,58 @@ def daily_returns(
             f"at least {need:,}"
         )
 
-    move = np.abs(x).mean(axis=0)
-    for column, curve in enumerate(_correlation(x) > CURVE_CORRELATION):
-        if curve and move[column] > MAX_CASH_RATE:
-            raise ValueError(
-                f"column {names[column]!r} stays near its value of the day before, as an equity "
-                "curve does; if all columns are the values of accounts, add --equity"
-            )
-    unit = "" if percent or equity else "; if all columns are in percent, add --percent"
+    _check_form(given[start:], names, percent=percent, equity=equity)
+    unit = HOLDS if percent or equity else "; if all columns are in percent, add --percent"
     refuse(x <= -1, "a return above -1, the loss of everything", unit)
+    _check_unit(x, names, unit)
+    return pd.DataFrame(x, index=dates, columns=names)
+
+
+def _check_form(given: Matrix, names: Sequence[str], *, percent: bool, equity: bool) -> None:
+    """Refuse values that by their course are not what the option given says they are."""
+    steady = _correlation(given) > CURVE_CORRELATION
+    size = np.abs(given).mean(axis=0) / (100 if percent else 1)
+    factors = ~steady & (np.abs(given - 1).mean(axis=0) < PERCENT_MOVE)
+    forms = [(factors, "stays near 1 without a trend, as growth factors do")]
+    if equity:
+        first, last = np.median(given[[0, -1]], axis=1)
+        total = first < ACCOUNT_START and last > 1
+        near_zero = (given[0] < ACCOUNT_START) & (total or given.max() < 100 * MAX_CASH_RATE)
+        forms.append((near_zero, "starts near 0, as no account does"))
+        forms.append((~steady, "jumps from day to day, as no account does"))
+    else:
+        looks = (
+            "stays near its value of the day before, as an account, a running return or interest"
+        )
+        forms.append((steady & (size > MAX_CASH_RATE), f"{looks} does"))
+    for found, looks in forms:
+        if found.any():
+            i = int(found.argmax())
+            raise ValueError(
+                f"column {names[i]!r} {looks}, with {given[0, i]:g} on the first day and "
+                f"{given[-1, i]:g} on the last{HOLDS}"
+            )
+
+
+def _check_unit(x: Matrix, names: Sequence[str], unit: str) -> None:
+    """Refuse returns too large for fractions, and name a column that may be in another unit."""
+    move, spread = np.abs(x).mean(axis=0), x.std(axis=0)
     largest = int(move.argmax())
     moves = f"the daily moves of {names[largest]!r} average {move[largest]:.1%}"
     if move[largest] > PERCENT_MOVE:
         raise ValueError(f"{moves}, too much for returns as fractions{unit}")
-    if unit and move[largest] > LARGE_MOVE:
-        warnings.warn(f"{moves}{unit}", stacklevel=3)
-    return pd.DataFrame(x, index=dates, columns=names)
+    varied = [i for i in range(len(names)) if spread[i] > ZERO_TOL]
+    middle = float(np.median(spread[varied])) if varied else 1.0
+    apart = {i: max(spread[i] / middle, middle / spread[i]) for i in varied}
+    odd = max(apart, key=apart.__getitem__, default=0)
+    if apart.get(odd, 0) > UNITS_APART:
+        warnings.warn(
+            f"{names[odd]!r} varies by {100 * spread[odd]:.2g}% a day and the column in the middle "
+            f"by {100 * middle:.2g}%; all columns need one unit",
+            stacklevel=4,
+        )
+    elif unit != HOLDS and move[largest] > LARGE_MOVE:
+        warnings.warn(f"{moves}{unit}", stacklevel=4)
 
 
 def _correlation(x: Matrix) -> Matrix:
@@ -247,6 +294,13 @@ def report_returns(
         warnings.warn(
             f"the file has about {yearly:.0f} rows a year and yearly figures count "
             f"{days_per_year}; --days-per-year sets another count",
+            stacklevel=2,
+        )
+    growth = np.expm1(np.log1p(frame).mean() * days_per_year)
+    if growth.max() > YEARLY_RETURN:
+        warnings.warn(
+            f"{growth.idxmax()!r} returns {growth.max():,.0%} a year, which no fund, stock or coin "
+            f"has kept up; check the unit{HOLDS}",
             stacklevel=2,
         )
     held = None if benchmark is None else frame.pop(benchmark)
