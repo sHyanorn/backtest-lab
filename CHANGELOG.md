@@ -4,6 +4,18 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
+Results are those of 0.2.0 on the same versions of the dependencies.
+
+### Changed
+
+- The package takes a range of versions of each dependency, pandas from 2.2.3 on, where 0.2.0 needed one exact version of each. An install keeps the versions you have within the ranges (9b4a9ca; D070)
+
+### Added
+
+- backtest-lab is on PyPI: `pip install backtest-lab` (376b43a; D069)
+
 ## [0.2.0] - 2026-12-23
 
 Changes since 0.1.0. Those under Changed can alter your results or stop code and commands that worked with 0.1.0.
