@@ -280,6 +280,13 @@ def test_percent_and_equity_are_told_from_returns(kind: str, scale: float) -> No
     )
 
 
+def test_percent_without_a_loss_of_one_is_told_by_its_size() -> None:
+    calm = (_returns(3, 0.0018) * 100).clip(lower=-0.9)  # 2.9% a year, no day of -1
+    with pytest.raises(ValueError, match=r"average \d+\.\d%, too much .* add --percent"):
+        report_returns(calm)
+    assert report_returns(calm, percent=True).sample.n_days == DAYS
+
+
 def test_a_running_total_from_zero_is_an_equity_curve_too() -> None:
     total = (1 + _returns(3, 0.002)).cumprod() - 1
     with pytest.raises(ValueError, match="equity curve"):
