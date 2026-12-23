@@ -85,7 +85,7 @@ def test_two_estimates_of_independent_settings_are_explained(
     assert main(["report", str(returns), "--benchmark", "SPY"]) == 0
     text = " ".join(capsys.readouterr().out.split())
     assert "of the 4 settings tried are independent" in text
-    assert "Independent settings are estimated in two ways" in text
+    assert "estimated in two ways. The smaller estimate decides whether there are 10" in text
 
 
 def test_report_says_what_it_leaves_out_and_how_to_get_it(

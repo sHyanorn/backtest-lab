@@ -37,8 +37,9 @@ def _text(report: "Report", source: str, notes: Sequence[str]) -> str:
     ]
     if any(check.verdict == "not_assessable" for check in checks):
         lines.append(
-            "Independent settings are estimated in two ways: the checks that need 10 of them use "
-            "the smaller estimate, the minimum backtest length the larger."
+            "Independent settings are estimated in two ways. The smaller estimate decides whether "
+            "there are 10; the larger sets the bar of the deflated Sharpe ratio and the minimum "
+            "backtest length."
         )
     if report.checks.sensitivity is None:
         lines.append(

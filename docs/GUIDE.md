@@ -20,13 +20,14 @@ The reference for testing a strategy of your own: first with the returns of any 
 | `--days-per-year N` | Yearly figures count N days, 252 without the option. Use 365 for a market open every day. No verdict depends on it |
 | `--json FILE` | Writes the whole report ([REPORT.md](REPORT.md)) |
 
-A file that would give a wrong report is refused with a line that names the place, such as a repeated date, an empty field between two values or a daily return of -1 or less. So are values that do not fit the option given, such as an account without `--equity`, or growth factors, which need 1 subtracted (D076, D077).
+A file that would give a wrong report is refused with a line that names the place, such as a repeated date, an empty field between two values or a daily return of -1 or less. So are values that do not fit the option given, such as an account without `--equity`, or growth factors, which need 1 subtracted (D076, D077). Returns as fractions that move by over 8% a day on average are refused as well: multiply them by 100 and add `--percent`.
 
-A note above the verdict names what may be wrong: a column that moves over 10 times more or less than the middle one, a yearly return above 400%, days left out (D078), or a setting with the name of a benchmark (D079).
+A note above the verdict names what may be wrong, and the report stands if it is not: a column that moves over 10 times more or less than the middle one, a yearly return above 400%, accounts that start near 0 as a running return does, days left out (D078), or a setting with the name of a benchmark (D079).
 
-Three mistakes can pass without a note, so compare the yearly return and volatility with what you expect:
+Four mistakes can pass without a note, so compare the yearly return and volatility with what you expect:
 
 - Returns of bond and bill funds in percent can be as small as fractions. A fund that earns 1% a year shows 170% without `--percent`.
+- Fractions read with `--percent` are 100 times too small. 10% a year shows as 0.1%.
 - A running return that stays above 0 can look like an account.
 - Log returns look like simple ones. Convert them with `numpy.expm1` first.
 
