@@ -25,6 +25,7 @@ Results are those of 0.2.0 on the same versions of the dependencies.
 
 - A CSV import takes the file yfinance's `Ticker.history()` writes while the day is open: its last row, which has no close, is left out with a warning, where the file was refused (7bec02f, 0b9a05b; D073)
 - `build_report` takes a strategy whose weights are True and False, as `run_grid` does, where it stopped with a pandas error (625f8d7)
+- The dashboard shows the reports of its Custom sweep view again, where 0.2.0 said "unsupported report format" of each (d18e4eb)
 
 ## [0.2.0] - 2026-12-23
 
