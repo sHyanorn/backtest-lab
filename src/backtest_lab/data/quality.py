@@ -13,6 +13,8 @@ PRICE_FIELDS = ["open", "high", "low", "close", "adj_close"]
 ADJ_TOL = 1e-5  # relative error allowed in the adjustment factor
 OHLC_TOL = 1e-6  # relative slack for rounding in high/low bounds
 JUMP_Z = 10.0  # robust z-score of a daily log return that is flagged for review
+SPLITS = {"2:1": 2, "3:1": 3, "3:2": 1.5, "4:1": 4, "5:1": 5, "10:1": 10}
+SPLIT_TOL = 0.05  # how near a log return is to a split's to name the split (D073)
 GAP_SHARE = 0.5  # a date is a trading day if at least this share of live tickers has a bar
 # Weekdays in a row without a bar that make a gap in an import with no stored prices (D050)
 GAP_WEEKDAYS = 3
@@ -52,6 +54,16 @@ def _issues(
 def _same(a: pd.Series, b: pd.Series) -> pd.Series:
     """Equal within the OHLC rounding tolerance; False where either is NaN."""
     return (a - b).abs() <= OHLC_TOL * b.abs()
+
+
+def _jump(log_return: float) -> str:
+    """A jump's detail, with the split, if any, that moves unadjusted prices by about as much."""
+    detail = f"log return {log_return:+.3f}"
+    for name, ratio in SPLITS.items():
+        if abs(abs(log_return) - np.log(ratio)) < SPLIT_TOL:
+            split = name if log_return < 0 else ":".join(reversed(name.split(":")))
+            detail += f", possibly a {split} split without adjustment"
+    return detail
 
 
 def _check_ticker(ticker: str, df: pd.DataFrame, trading: pd.DatetimeIndex) -> list[Issue]:
@@ -112,7 +124,7 @@ def _check_ticker(ticker: str, df: pd.DataFrame, trading: pd.DatetimeIndex) -> l
             Severity.WARNING,
             ticker,
             z > JUMP_Z,
-            log_ret.map(lambda r: f"log return {r:+.3f}"),
+            log_ret.map(_jump),
         )
     return issues
 

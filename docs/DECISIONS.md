@@ -522,3 +522,10 @@
 - The threshold of the deflated Sharpe ratio takes the whole spread of the settings' Sharpe ratios as luck. With a useless grid in the same ledger, the summary of a good grid's report said that the luckiest setting reaches 2.41 by chance, where luck alone gives about 0.48
 - The formula stays the paper's. The summary compares the threshold with the one that settings of one true Sharpe ratio would give, whose variance is about (1 - average correlation) / T (METHODS.md Section 5). Above twice that, it calls the threshold a bar, says that the settings differ by more than luck explains, and states what luck alone would give
 - Twice, since in 2,000 simulated grids of 10 and 50 settings without a true difference the ratio reached 1.75 at most
+
+## D073 What an import leaves out, refuses and names
+- Date: 2026-12-23
+- `Ticker.history()` writes a last row with a volume and no prices while the day is open, and the import refused the file. A last row whose prices are all empty is now left out with a warning that names its date; an empty price anywhere else is still an error
+- The package counts 252 rows a year, so prices with a bar on every day show yearly figures that are too small: a CAGR of 29.7% for BTC-USD where 45.8% is right. A file with more than 1.15 rows per weekday, about 300 a year, now gives one warning that says so. Counting weekdays keeps a short file of daily bars without a warning. The verdicts and p-values do not depend on the count
+- A file whose rows are 5 days apart or more by the median is refused, since weekly and monthly bars gave a warning for each missing weekday and then a report
+- A jump whose log return is within 0.05 of that of a 2:1, 3:1, 3:2, 4:1, 5:1 or 10:1 split, or of a reverse one, names the split in its warning. A true move of that size is named too, hence "possibly"

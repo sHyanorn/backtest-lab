@@ -77,6 +77,32 @@ def test_jump_is_a_warning() -> None:
     assert issues[0].severity is Severity.WARNING
 
 
+@pytest.mark.parametrize(
+    ("factor", "split"),
+    [
+        (1 / 2, "2:1"),
+        (1 / 3, "3:1"),
+        (2 / 3, "3:2"),
+        (1 / 4, "4:1"),
+        (1 / 5, "5:1"),
+        (1 / 10, "10:1"),
+        (2, "1:2"),
+        (3 / 2, "2:3"),
+        (10, "1:10"),
+        (1.3, None),
+        (0.57, None),
+    ],
+)
+def test_a_jump_near_the_ratio_of_a_split_names_the_split(factor: float, split: str | None) -> None:
+    df = price_frame(n=200)
+    df.loc[df.index[150:], ["open", "high", "low", "close", "adj_close"]] *= factor
+    (jump,) = [i for i in check_prices({"XYZ": df}) if i.check == "jump"]
+    if split is None:
+        assert "split" not in jump.detail
+    else:
+        assert jump.detail.endswith(f", possibly a {split} split without adjustment")
+
+
 def test_missing_trading_day_is_a_gap() -> None:
     frames = {t: price_frame(seed=i) for i, t in enumerate(["SPY", "TLT", "GLD"])}
     dropped = _day(frames["GLD"], 20)
