@@ -1,6 +1,66 @@
 # Guide
 
-The reference for testing a strategy of your own, in the order of use. It builds on `above_average.py` and `search.py` from the [README](../README.md#test-your-strategy); a D number names an entry of the [decision log](DECISIONS.md).
+The reference for testing a strategy of your own: first with the returns of any backtester, then with the package's own engine, in the order of use. The second part builds on `above_average.py` and `search.py` from the [README](../README.md#test-your-strategy); a D number names an entry of the [decision log](DECISIONS.md).
+
+## Returns from any backtester
+
+`backtest-lab report FILE` reads a CSV file with a header and a row per day, oldest first (D075).
+
+- **The first column** is the date as YYYY-MM-DD, under any name. A time after it is cut off.
+- **Every other column** is a setting you tried, with its daily returns after costs as fractions: 0.012 is 1.2%. Include the settings that did badly, since the checks measure how much of the best result the search itself explains. They count these columns and no others.
+- **A setting that starts later** has empty fields until then. The report uses the days that all columns share, at least 1,512.
+- **Names** like `fast=10,slow=200`, one for every combination of the values, are read as parameters, and parameter sensitivity is judged. With other names the verdict is of the other seven checks.
+
+| Option | Effect |
+|---|---|
+| `--benchmark COLUMN` | This column is the benchmark: it is no setting, and the report compares the best setting with it and gives [the p-values](#the-p-values) |
+| `--percent` | 1.2 in the file is 1.2% |
+| `--equity` | The file holds the values of an account |
+| `--days-per-year N` | Yearly figures count N days, 252 without the option. Use 365 for a market open every day. No verdict depends on it |
+| `--json FILE` | Writes the whole report ([REPORT.md](REPORT.md)) |
+
+A file that would give a wrong report is refused with a line that names the place, such as a repeated date, an empty field between two values or a daily return of -1 or less. Percent and equity curves are told from fractions by their size and course, and returns that could be either are read as fractions, with a note (D076). Log returns look like simple ones, so convert them with `numpy.expm1` first.
+
+In Python, `report_returns(frame, "SPY")` from `backtest_lab.validation.returns` takes a DataFrame with the dates as its index and gives [the report](#the-report). `percent`, `equity` and `days_per_year` are its arguments.
+
+### From vectorbt, backtrader and backtesting.py
+
+The three charge no costs until you set them. Each snippet follows a search over a fast and a slow average on `prices`, a DataFrame of daily bars. It leaves out the first 200 days, the longest warm-up, which the tools fill with zeros, and adds the prices as the benchmark, for `--benchmark hold`.
+
+vectorbt 1.2.2, where `pf` is the search's `Portfolio`. `returns()` gives simple returns after its `fees` and `slippage`:
+
+```python
+returns = pf.returns()
+names = returns.columns.names
+returns.columns = [",".join(f"{n}={v}" for n, v in zip(names, c)) for c in returns.columns]
+returns.assign(hold=prices["Close"].pct_change())[200:].to_csv("returns.csv")
+```
+
+backtrader 1.9.78.123, where `cerebro` has its `optstrategy` and has not run. `TimeReturn` gives simple returns after the broker's commission:
+
+```python
+cerebro.addanalyzer(bt.analyzers.TimeReturn, _name="daily")
+returns = pd.DataFrame(
+    {
+        f"fast={run.p.fast},slow={run.p.slow}": run.analyzers.daily.get_analysis()
+        for (run,) in cerebro.run()
+    }
+)
+returns.assign(hold=prices["Close"].pct_change())[200:].to_csv("returns.csv")
+```
+
+backtesting.py 0.6.6, where `search` is the `Backtest`. It keeps an equity curve for each `run` and none for `optimize`, so run every setting, and report the file with `--equity`:
+
+```python
+equity = pd.DataFrame(
+    {
+        f"fast={fast},slow={slow}": search.run(fast=fast, slow=slow)["_equity_curve"]["Equity"]
+        for fast in (5, 10, 20)
+        for slow in (50, 100, 200)
+    }
+)
+equity.assign(hold=prices["Close"])[200:].to_csv("returns.csv")
+```
 
 ## Prices from a CSV file
 
@@ -20,6 +80,27 @@ Without `--csv`, `data.update` fetches Yahoo's prices for the nine ETFs and six 
 The README shows the shape of a strategy (D049). A weight is a fraction of the capital, a negative one is a short, and the sizes in a row add up to 1 at most (D015).
 
 After the first full row of weights, a row empty in every column holds the shares, so a monthly rebalance sets its targets on the first close of each month alone (D066). Write 0 to be flat. True and False count as 1 and 0.
+
+Save this as `one_backtest.py` beside `above_average.py` and run it for a single setting's figures:
+
+```python
+import pandas as pd
+
+from above_average import AboveAverage, data
+from backtest_lab.engine.backtest import Costs
+from backtest_lab.engine.metrics import summarize
+from backtest_lab.strategies import run_strategy
+
+if __name__ == "__main__":
+    result = run_strategy(AboveAverage(), data, Costs())  # 1 bp fees and 5 bps slippage a side
+    metrics = pd.DataFrame([summarize(result.returns[result.start :])])
+    print(metrics.to_string(index=False, float_format="%.3f"))
+```
+
+```text
+ cagr  annual_volatility  sharpe  sortino  max_drawdown  calmar
+0.031              0.120   0.317    0.463        -0.214   0.147
+```
 
 Strategies do not see their fills: targets and order prices come from the data alone, which are the daily open, high, low and close and the macro series, without volume.
 
@@ -189,3 +270,16 @@ How often a search of 50 settings passes, by the true Sharpe ratio of its best s
 | 3 | 83%, 43.5% | 97.5%, 83.5% | 100%, 99.5% |
 
 The first figure of each pair is for 25 unrelated signals, one of which moves the prices, each at 2 settings. The second is for that one signal, seen with noise, at 10 averaging spans and 5 thresholds. The prices of one ticker are made up, with fat tails, volatility that clusters and a drift worth a Sharpe ratio of 0.45, and the settings trade long and short at the default costs. Six years is the shortest history a report takes. [pass_rates.txt](pass_rates.txt) also has the shares that are borderline and that fail, and [pass_rates.py](pass_rates.py) is the simulation (D074).
+
+## In the browser
+
+From a clone, with [uv](https://docs.astral.sh/uv/) and Node 22.12 or later, the dashboard runs searches of the built-in strategies in its Custom sweep view:
+
+```bash
+uv sync
+uv run python -m backtest_lab.data.update   # prices and macro data, twice a day at most
+uv run uvicorn backtest_lab.api.main:app --host 127.0.0.1   # keeps this terminal busy
+cd web && npm ci && npm run dev   # in another terminal: http://localhost:5173
+```
+
+The API has no authentication, so keep it on 127.0.0.1. Without it, the dashboard shows the committed results, as the public site does.

@@ -536,3 +536,23 @@
 - A reader could not tell what a pass takes. `docs/pass_rates.py` runs the report on simulated searches of 50 settings whose best true Sharpe ratio is known, 200 histories for each of 5 strengths, 3 lengths and 2 kinds of grid, and `docs/pass_rates.txt` holds what it printed. The guide shows the table
 - The shortest length is 6 years, the fewest a report takes
 - These figures describe the report on made-up prices. They are no registered study, and no threshold was set or changed by them
+
+## D075 A report from the returns of any backtester
+- Date: 2026-12-23
+- The checks ran only on strategies written for this engine, while most searches come from vectorbt, backtrader, backtesting.py, zipline or a user's own code. `backtest-lab report FILE` and `report_returns` now take a column of daily returns for each setting tried
+- `build_report` and `report_returns` share one function, so the checks, thresholds and sentences are the same (D022, D041). The engine's reports keep their bytes: seven reports before and after are equal, those of the three registered searches rerun on SPY among them. On the same three, a report from the returns differs from the engine's only in the walk-forward figures after a pick, and every verdict is the same
+- Those figures lack the cost of switching settings, which returns do not show, and the check's sentence says so. The annualized out-of-sample return is 7.54% instead of 7.55% for the moving average, 6.53% in both for momentum and -1.57% instead of -1.78% for the control
+- Parameter sensitivity needs parameters. It is judged when the names give a full grid with a numeric parameter that varies, and left out otherwise. The engine rates a grid without one as yellow (D022), but here the lack may only be one of names, which says nothing about a strategy
+- A benchmark is optional. With one, the report has the p-values of METHODS.md Section 8, at the settings of the registered tests (D043)
+- Yearly figures count 252 days or the number given. No verdict depends on it: the walk-forward windows stay 1,260 and 252 rows, which are registered in days (D024). A note names a file whose rows a year are more than 15% from that number, such as bitcoin's at 252
+- The report uses the days all columns share, the benchmark included, so that both are measured on the same days
+- Schema 1.4 marks these reports and allows null for the parts they lack. The engine's stay at 1.3, since none of their fields changed
+- The command takes 0.6 s to load, 0.56 s of it pandas, and 0.06 s for `--help`. It would take 0.9 s with yfinance and DuckDB, so `strategies` now loads them only for macro data. A report on 128 settings over 32 years with p-values takes 6 s
+
+## D076 Percent and equity curves are told from returns by data
+- Date: 2026-12-23
+- Percent read as fractions make the yearly figures 100 times too large, and an equity curve read as returns has a Sharpe ratio of 95 by the median, so it passes checks for nothing. The lines below were set on 23 instruments from Yahoo (funds, bond and bill funds, 3x and inverse ETFs, volatile stocks, bitcoin, ether, dogecoin and the 3-month bill rate) and on three strategies over ten of them: about 4,900 histories of 1,512 days
+- **Equity curve:** the correlation of a value with the one before is above 0.7 and the mean size of a value above 0.001. Returns reach 0.52 and curves start at 0.87, whether from 1, 100 or 10,000, or a running total from 0. Interest on cash is as steady as a curve and stays below 0.001 a day, the bound the engine has for cash rates (D051)
+- **Percent:** a value of -1 or less, or a mean size above 0.08. Fractions reach 0.057, for a leveraged VIX fund. In percent, holding any instrument but bills and Treasuries of 1 to 3 years gives a day of -1 or a mean size of 0.12 at least
+- **Either:** from 0.035 to 0.08 the file is read as fractions, with a note that names `--percent`. A fund of 1 to 3-year Treasuries in percent moves by 0.035 to 0.088, so it gets the note or is refused, while bitcoin (0.029 at most) and a 3x ETF on the Nasdaq (0.033) get none. A 3x semiconductor ETF in its wildest years (0.053) gets the note too, since no line parts the two
+- With these lines no history in fractions is refused, except those that lose everything, and every curve is. Bill funds in percent, at 0.008 to 0.025, pass without a word, as do some strategies on the short Treasuries. The verdicts are then right, and the output shows the yearly return and volatility so that a reader can see the unit
