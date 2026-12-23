@@ -32,9 +32,9 @@ CURVE_CORRELATION = 0.7
 PERCENT_MOVE = 0.08
 # From here to PERCENT_MOVE a file can be either, so it is read as it is, with a warning
 LARGE_MOVE = 0.035
-# Lines that no file of a strategy's settings crosses in its right unit (D077): the middle one of
-# its accounts starts below the first and ends above 1, a column moves this many times more or
-# less than the middle one, and a yearly return is above the last.
+# Where a note asks about the unit (D077): the middle one of the accounts starts below the first
+# and ends above 1, a column moves this many times more or less than the middle one, and a yearly
+# return is above the last.
 ACCOUNT_START = 0.3
 UNITS_APART = 10
 YEARLY_RETURN = 4.0
@@ -43,6 +43,10 @@ HOLDS = (
     "with --equity; add 1 to a running return from 0, or 100 in percent, and take 1 from growth "
     "factors"
 )
+PERCENT = "; if all columns are in percent, add --percent"
+# An account that moves on this many days or fewer, all at one end of the file, can look as if it
+# jumped from day to day
+JUMPS_FROM = 50
 # How far the rows of a year may be from the days a year that yearly figures count (D078)
 ROWS_TOLERANCE = 0.1
 
@@ -218,45 +222,67 @@ def daily_returns(
         )
 
     _check_form(given[start:], names, percent=percent, equity=equity)
-    unit = HOLDS if percent or equity else "; if all columns are in percent, add --percent"
-    refuse(x <= -1, "a return above -1, the loss of everything", unit)
-    _check_unit(x, names, unit)
+    stated = percent or equity
+    refuse(x <= -1, "a return above -1, the loss of everything", HOLDS if stated else PERCENT)
+    _check_unit(x, names, stated=stated)
     return pd.DataFrame(x, index=dates, columns=names)
 
 
 def _check_form(given: Matrix, names: Sequence[str], *, percent: bool, equity: bool) -> None:
-    """Refuse values that by their course are not what the option given says they are."""
+    """Refuse values that by their course are not what the option given says they are, and name
+    a column that may not be the value of an account."""
+
+    def shown(found: npt.NDArray[np.bool_], looks: str) -> str:
+        i = int(found.argmax())
+        ends = f"with {given[0, i]:g} on the first day and {given[-1, i]:g} on the last"
+        return f"column {names[i]!r} {looks}, {ends}{HOLDS}"
+
     steady = _correlation(given) > CURVE_CORRELATION
-    size = np.abs(given).mean(axis=0) / (100 if percent else 1)
-    factors = ~steady & (np.abs(given - 1).mean(axis=0) < PERCENT_MOVE)
-    forms = [(factors, "stays near 1 without a trend, as growth factors do")]
     if equity:
+        moves = np.count_nonzero(np.diff(given, axis=0), axis=0)
+        jumps = ~steady & (moves > JUMPS_FROM)
+        text = "jumps from day to day, as growth factors do and an account does not"
+        if jumps.mean() > 0.5:
+            raise ValueError(shown(jumps, text))
+        if jumps.any():
+            warnings.warn(shown(jumps, text), stacklevel=4)
         first, last = np.median(given[[0, -1]], axis=1)
-        total = first < ACCOUNT_START and last > 1
-        near_zero = (given[0] < ACCOUNT_START) & (total or given.max() < 100 * MAX_CASH_RATE)
-        forms.append((near_zero, "starts near 0, as no account does"))
-        forms.append((~steady, "jumps from day to day, as no account does"))
-    else:
-        looks = (
-            "stays near its value of the day before, as an account, a running return or interest"
-        )
-        forms.append((steady & (size > MAX_CASH_RATE), f"{looks} does"))
-    for found, looks in forms:
-        if found.any():
-            i = int(found.argmax())
-            raise ValueError(
-                f"column {names[i]!r} {looks}, with {given[0, i]:g} on the first day and "
-                f"{given[-1, i]:g} on the last{HOLDS}"
+        if (first < ACCOUNT_START and last > 1) or given.max() < 100 * MAX_CASH_RATE:
+            i = int((given[0] < ACCOUNT_START).argmax())
+            warnings.warn(
+                f"column {names[i]!r} starts at {given[0, i]:g}, which is fine for the value of an "
+                "account; a running return from 0 needs 1 added, or 100 in percent, and interest "
+                "in percent takes --percent in place of --equity",
+                stacklevel=4,
             )
+        return
+    from_one, from_hundred = (np.abs(given / n - 1).mean(axis=0) < PERCENT_MOVE for n in (1, 100))
+    factors = ~steady & (from_one | from_hundred)
+    if factors.any():
+        text = "stays near 1 or 100 without a trend, as growth factors do"
+        raise ValueError(shown(factors, text))
+    curves = steady & (np.abs(given).mean(axis=0) / (100 if percent else 1) > MAX_CASH_RATE)
+    if curves.any():
+        text = "stays near its value of the day before, as an account, a running return or interest"
+        raise ValueError(shown(curves, f"{text} does"))
 
 
-def _check_unit(x: Matrix, names: Sequence[str], unit: str) -> None:
-    """Refuse returns too large for fractions, and name a column that may be in another unit."""
+def _check_unit(x: Matrix, names: Sequence[str], *, stated: bool) -> None:
+    """Refuse returns too large for fractions unless their unit was stated, and name a column
+    that may be in another unit."""
     move, spread = np.abs(x).mean(axis=0), x.std(axis=0)
     largest = int(move.argmax())
     moves = f"the daily moves of {names[largest]!r} average {move[largest]:.1%}"
     if move[largest] > PERCENT_MOVE:
-        raise ValueError(f"{moves}, too much for returns as fractions{unit}")
+        if not stated:
+            raise ValueError(
+                f"{moves}, too much for returns as fractions{PERCENT}; if they are fractions, "
+                "multiply them by 100 and then add it"
+            )
+        warnings.warn(
+            f"{moves}, more than those of a 3x fund or a coin; check the unit{HOLDS}",
+            stacklevel=4,
+        )
     varied = [i for i in range(len(names)) if spread[i] > ZERO_TOL]
     middle = float(np.median(spread[varied])) if varied else 1.0
     apart = {i: max(spread[i] / middle, middle / spread[i]) for i in varied}
@@ -267,8 +293,8 @@ def _check_unit(x: Matrix, names: Sequence[str], unit: str) -> None:
             f"by {100 * middle:.2g}%; all columns need one unit",
             stacklevel=4,
         )
-    elif unit != HOLDS and move[largest] > LARGE_MOVE:
-        warnings.warn(f"{moves}{unit}", stacklevel=4)
+    elif not stated and move[largest] > LARGE_MOVE:
+        warnings.warn(f"{moves}{PERCENT}", stacklevel=4)
 
 
 def _correlation(x: Matrix) -> Matrix:

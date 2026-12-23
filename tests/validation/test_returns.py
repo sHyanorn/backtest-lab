@@ -317,17 +317,17 @@ HOLDS = (
     "factors"
 )
 STEADY = "stays near its value of the day before, as an account, a running return or interest does"
-LOW = "starts near 0, as no account does"
-UNSTEADY = "stays near 1 without a trend, as growth factors do"
+UNSTEADY = "stays near 1 or 100 without a trend, as growth factors do"
+JUMPS = "jumps from day to day, as growth factors do and an account does not"
 
 
 @pytest.mark.parametrize(
     ("kind", "said"),
     [
-        ("running return", {"": STEADY, "percent": STEADY, "equity": LOW}),
-        ("growth factors", {"": UNSTEADY, "percent": UNSTEADY, "equity": UNSTEADY}),
-        ("interest in percent", {"": STEADY, "equity": LOW}),
-        ("index of 100 a day", {"equity": "jumps from day to day, as no account does"}),
+        ("running return", {"": STEADY, "percent": STEADY}),
+        ("growth factors", {"": UNSTEADY, "percent": UNSTEADY, "equity": JUMPS}),
+        ("interest in percent", {"": STEADY}),
+        ("growth factors of 100", {"": UNSTEADY, "percent": UNSTEADY, "equity": JUMPS}),
     ],
 )
 def test_no_option_makes_a_report_of_values_it_does_not_fit(
@@ -339,7 +339,7 @@ def test_no_option_makes_a_report_of_values_it_does_not_fit(
         "running return": ((1 + returns + 0.002).cumprod() - 1)[60:],
         "growth factors": 1 + returns,
         "interest in percent": 0.02 * returns.add(interest * 50, axis=0),
-        "index of 100 a day": 100 * (1 + returns),
+        "growth factors of 100": 100 * (1 + returns),
     }[kind]
     for option, looks in said.items():
         with pytest.raises(ValueError) as error:
@@ -347,6 +347,61 @@ def test_no_option_makes_a_report_of_values_it_does_not_fit(
         first, last = (f"{values['a'].iloc[i]:g}" for i in (0, -1))
         shown = f", with {first} on the first day and {last} on the last"
         assert str(error.value) == f"column 'a' {looks}{shown}{HOLDS}"
+
+
+def _account(start: float = 1.0, drift: float = 0.0) -> pd.DataFrame:
+    return start * (1 + _returns(4).add(drift)).cumprod()
+
+
+@pytest.mark.parametrize(
+    "account",
+    [
+        _account(0.07, 0.002),  # opened at 1 long before the first day that all columns share
+        _account(0.2, 0.0015),  # opened with 0.2 bitcoin
+        _account(0.00005),
+    ],
+)
+def test_an_account_that_starts_near_zero_gets_a_note_and_its_report(account: pd.DataFrame) -> None:
+    with pytest.warns(UserWarning) as notes:
+        report = report_returns(account, equity=True)
+    (note,) = notes
+    assert str(note.message) == (
+        f"column 'a' starts at {account['a'].iloc[0]:g}, which is fine for the value of an "
+        "account; a running return from 0 needs 1 added, or 100 in percent, and interest in "
+        "percent takes --percent in place of --equity"
+    )
+    kept = report.selected.metrics.model_dump()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the same accounts, opened at 1
+        opened = report_returns(account / account.iloc[0], equity=True)
+    assert kept == pytest.approx(opened.selected.metrics.model_dump())
+
+
+@pytest.mark.parametrize("rows", [slice(0, 1), slice(-1, None), slice(-2, None)])
+def test_a_setting_that_trades_at_one_end_of_the_file_is_an_account(rows: slice) -> None:
+    account = _account().assign(d=1.0)
+    account.iloc[rows, 3] = [1.01, 0.99][: len(account.iloc[rows])]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", "'d' varies by")  # it hardly ever trades
+        assert report_returns(account, equity=True).strategy.n_trials == 4
+        assert report_returns(account[["c", "d"]], equity=True).strategy.n_trials == 2
+
+
+def test_one_column_of_growth_factors_beside_accounts_is_named() -> None:
+    account = _account().assign(d=1 + _returns(4)["d"])
+    with pytest.warns(UserWarning, match=f"column 'd' {JUMPS}, with .*; a file holds returns as"):
+        report_returns(account, "d", equity=True)
+
+
+def test_large_moves_are_refused_only_without_an_option() -> None:
+    returns = _returns(3, 0.15).clip(lower=-0.95)  # 2x a semiconductor ETF or 3x a coin
+    with pytest.raises(ValueError, match=r"average 1\d\.\d%, .*; if they are fractions, mul"):
+        report_returns(returns)
+    for values, option in ((100 * returns, "percent"), ((1 + returns).cumprod(), "equity")):
+        with pytest.warns(UserWarning, match=r"average 1\d\.\d%, .*; check the unit; a file"):
+            report = report_returns(values, percent=option == "percent", equity=option == "equity")
+        assert report.selected.metrics.annual_volatility == pytest.approx(0.15 * 252**0.5, rel=0.2)
 
 
 def test_an_account_that_reaches_zero_is_told_what_a_file_holds() -> None:
