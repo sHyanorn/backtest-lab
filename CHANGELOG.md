@@ -4,6 +4,10 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Verdicts and figures are those of 0.2.1.
+
 ### Added
 
 - `backtest-lab report FILE` gives the report on the daily returns of any backtester: a CSV file with the date first and a column for each setting tried. `--benchmark` adds a comparison and p-values, `--percent` and `--equity` read other units, and `--days-per-year` counts markets open every day. `report_returns` does the same from a DataFrame. Files that would give a wrong report are refused with a line that names the place and says what a file may hold. Notes name a column in another unit, a yearly return that no fund or stock has, days left out and a benchmark read as a setting (8e95e6b, f4fc310, 4eb01ad, cac4768, 9af1dbc; D075 to D079)
