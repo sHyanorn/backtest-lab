@@ -125,7 +125,7 @@ def walk_forward(
     picks = [best_trial(x[s:e]) for s, e, _ in bounds]
     cls = strategy_class(trials.strategy)
     strategies = {i: cls(**trials.params[i]) for i in set(picks)}
-    weights = {i: s.weights(data) for i, s in strategies.items()}
+    weights = {i: s.weights(data).astype(np.float64) for i, s in strategies.items()}
     orders = {i: strategy_orders(s, data) or Orders() for i, s in strategies.items()}
     stated = [
         f.name

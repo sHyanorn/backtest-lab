@@ -549,6 +549,37 @@ def test_sensitivity_without_neighbours_cannot_be_assessed() -> None:
     assert check.summary.startswith("No ordered parameter takes more than one value")
 
 
+@dataclass(frozen=True)
+class Above:
+    """Long above the moving average, with weights of True and False or of 1 and 0."""
+
+    days: int
+    flags: bool
+
+    @property
+    def warmup(self) -> int:
+        return self.days - 1
+
+    def weights(self, data: MarketData) -> pd.DataFrame:
+        close = data.prices.close[["SPY"]]
+        above = close > close.rolling(self.days).mean()
+        return above if self.flags else above.astype(float)
+
+
+def test_weights_of_true_and_false_are_1_and_0() -> None:
+    data = synthetic_market(n=1600, seed=4)
+    flags, numbers = (
+        build_report(
+            run_grid(Above, Grid.of({"days": [20, 40, 60]}, {"flags": f}), data, processes=1),
+            data,
+            "SPY",
+        )
+        for f in (True, False)
+    )
+    assert flags.checks.walk_forward.metrics == numbers.checks.walk_forward.metrics
+    assert flags.selected.metrics == numbers.selected.metrics
+
+
 def test_report_states_the_minimum_sample() -> None:
     data = synthetic_market(n=1400)
     trials = run_grid("ma_crossover", Grid.of({"fast": [5, 10], "slow": [40]}), data, processes=1)
