@@ -577,3 +577,8 @@
 - Date: 2026-12-23
 - Without `--benchmark`, a column of buy and hold was read as a setting without a word: it could be the best setting, and it moved one check from fail to borderline in one file. The columns cannot tell what they are, so the option stays the only way to name a benchmark
 - Without the option the output now says that all columns are read as settings and none as a benchmark. A setting's column whose whole name is one for a benchmark, such as `hold`, `Buy & Hold`, `SPY` or `^GSPC`, gets a note that names it and the option, also beside a benchmark that was named. The names are a list of 27 for buy and hold and for common index funds and indices of stocks
+
+## D080 The sentence for PBO alone says what PBO measures
+- Date: 2026-12-23
+- The sentence of D071 said that picking the best setting added little or nothing over picking any of them. In a simulated file of 30 settings with PBO alone borderline, the picks of the walk-forward analysis had an out-of-sample Sharpe ratio of 1.59, against 0.82 for the mean of all settings, so it was untrue there. PBO counts how often a pick ranks in the lower half and says nothing about how much it earns over the mean
+- The sentence now gives that share: in so many percent of the ways to split the history into two halves, the best setting of one half ranked in the lower half of the settings on the other. It is the same for red and yellow, since the number tells them apart. The rest of D071 stays, and so do the stored reports (D032)

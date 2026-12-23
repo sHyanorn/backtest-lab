@@ -219,7 +219,7 @@ Holdout split: red. Picked on the first 70% of the history, the best setting's S
 Walk-forward analysis: red. Re-picking the best setting every 252 days on the previous 1260 days and trading it on the next period, it kept -34% of the in-sample return rate; the out-of-sample Sharpe ratio was -0.26.
 ```
 
-When the probability of backtest overfitting alone is red or yellow, picking the best setting added little over picking any of them. The settings may be equally good or equally lucky, and the p-values tell more.
+When the probability of backtest overfitting alone is red or yellow, the summary says how often the best setting of one half of the history ranked in the lower half of the settings on the other. The settings may be equally good or equally lucky, and the p-values tell more.
 
 The report also compares the selected setting with buy and hold as descriptive figures, outside the verdict. [REPORT.md](REPORT.md) describes every field of `report.json` and each verdict's thresholds.
 
