@@ -1,6 +1,7 @@
 """Holdout split and walk-forward analysis (METHODS.md Section 2)."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, fields
 from fractions import Fraction
 
@@ -33,7 +34,7 @@ class Holdout:
         return _positive_ratio(self.oos_sharpe, self.is_sharpe)
 
 
-def holdout(returns: pd.DataFrame, fraction: float) -> Holdout:
+def holdout(returns: pd.DataFrame, fraction: float, days_per_year: int = ANNUALIZATION) -> Holdout:
     """Select on the first `fraction` of the rows and evaluate on the rest."""
     n = len(returns)
     # floor(f T) for f as written in decimal: 0.7 * 90 is 62.99999... in binary floating point
@@ -45,8 +46,8 @@ def holdout(returns: pd.DataFrame, fraction: float) -> Holdout:
     return Holdout(
         split=pd.Timestamp(returns.index[split]),
         trial=trial,
-        is_sharpe=sharpe(x[:split, trial]),
-        oos_sharpe=sharpe(x[split:, trial]),
+        is_sharpe=sharpe(x[:split, trial], days_per_year=days_per_year),
+        oos_sharpe=sharpe(x[split:, trial], days_per_year=days_per_year),
     )
 
 
@@ -77,6 +78,7 @@ class Window:
 class WalkForward:
     windows: tuple[Window, ...]
     returns: pd.Series  # stitched OOS net returns
+    days_per_year: int = ANNUALIZATION
 
     @property
     def is_return(self) -> float:
@@ -85,12 +87,67 @@ class WalkForward:
 
     @property
     def oos_return(self) -> float:
-        return float(ANNUALIZATION * self.returns.mean())
+        return float(self.days_per_year * self.returns.mean())
 
     @property
     def efficiency(self) -> float | None:
         """Walk-forward efficiency, reported only when the mean IS return is positive."""
         return _positive_ratio(self.oos_return, self.is_return)
+
+
+type Bounds = list[tuple[int, int, int]]
+
+
+def _walk(
+    returns: pd.DataFrame,
+    is_len: int,
+    oos_len: int,
+    anchored: bool,
+    days_per_year: int,
+    trade: Callable[[Bounds, list[int]], pd.Series],
+) -> WalkForward:
+    """Re-select on each IS window; `trade` gives the stitched OOS returns of the picks."""
+    x = returns.to_numpy(dtype=np.float64)
+    dates = returns.index
+    bounds = window_bounds(len(x), is_len, oos_len, anchored)
+    if not bounds:
+        raise ValueError("sample too short for one walk-forward window")
+    picks = [best_trial(x[s:e]) for s, e, _ in bounds]
+    oos = trade(bounds, picks)
+    first = bounds[0][1]
+    windows = []
+    for (s, e, end), i in zip(bounds, picks, strict=True):
+        windows.append(
+            Window(
+                is_start=pd.Timestamp(dates[s]),
+                oos_start=pd.Timestamp(dates[e]),
+                oos_end=pd.Timestamp(dates[end - 1]),
+                trial=i,
+                is_sharpe=sharpe(x[s:e, i], days_per_year=days_per_year),
+                is_return=float(days_per_year * x[s:e, i].mean()),
+                oos_sharpe=sharpe(oos.iloc[e - first : end - first], days_per_year=days_per_year),
+            )
+        )
+    return WalkForward(windows=tuple(windows), returns=oos, days_per_year=days_per_year)
+
+
+def walk_forward_returns(
+    returns: pd.DataFrame,
+    is_len: int,
+    oos_len: int,
+    *,
+    anchored: bool,
+    days_per_year: int = ANNUALIZATION,
+) -> WalkForward:
+    """Re-select on each IS window and take the selection's own returns on the next OOS
+    window. Without prices, the cost of a switch between settings is unknown and left out."""
+
+    def stitch(bounds: Bounds, picks: list[int]) -> pd.Series:
+        parts = zip(bounds, picks, strict=True)
+        oos: pd.Series = pd.concat([returns.iloc[e:end, i] for (_, e, end), i in parts])
+        return oos
+
+    return _walk(returns, is_len, oos_len, anchored, days_per_year, stitch)
 
 
 def walk_forward(
@@ -100,6 +157,7 @@ def walk_forward(
     oos_len: int,
     *,
     anchored: bool,
+    days_per_year: int = ANNUALIZATION,
 ) -> WalkForward:
     """Re-select on each IS window and trade the selection on the next OOS window.
 
@@ -112,17 +170,21 @@ def walk_forward(
     trial has at the close before, with their entry prices and the tickers a level keeps
     flat; if it traded the same one, it holds on.
     """
-    x = trials.returns.to_numpy(dtype=np.float64)
+
+    def trade(bounds: Bounds, picks: list[int]) -> pd.Series:
+        return _rerun(trials, data, bounds, picks)
+
+    return _walk(trials.returns, is_len, oos_len, anchored, days_per_year, trade)
+
+
+def _rerun(trials: Trials, data: MarketData, bounds: Bounds, picks: list[int]) -> pd.Series:
+    """The OOS returns of one run of the engine that trades each window's pick."""
     dates = trials.returns.index
-    bounds = window_bounds(len(x), is_len, oos_len, anchored)
-    if not bounds:
-        raise ValueError("sample too short for one walk-forward window")
     price_dates = data.prices.close.index
     pos = price_dates.get_indexer(dates)
     if (pos < 1).any():
         raise ValueError("trial dates must be price dates after the first")
 
-    picks = [best_trial(x[s:e]) for s, e, _ in bounds]
     cls = strategy_class(trials.strategy)
     strategies = {i: cls(**trials.params[i]) for i in set(picks)}
     weights = {i: s.weights(data).astype(np.float64) for i, s in strategies.items()}
@@ -155,21 +217,4 @@ def walk_forward(
             takeover[price_dates[rows[0]]] = own
     given_orders = Orders(**stitched) if stated else None
     result = run_with_takeovers(targets, data.prices, trials.costs, takeover, orders=given_orders)
-    # Rows of the stitched OOS series, half-open
-    oos_start, oos_stop = bounds[0][1], bounds[-1][2]
-    oos = result.returns.loc[dates[oos_start:oos_stop]]
-
-    windows = []
-    for (s, e, end), i in zip(bounds, picks, strict=True):
-        windows.append(
-            Window(
-                is_start=pd.Timestamp(dates[s]),
-                oos_start=pd.Timestamp(dates[e]),
-                oos_end=pd.Timestamp(dates[end - 1]),
-                trial=i,
-                is_sharpe=sharpe(x[s:e, i]),
-                is_return=float(ANNUALIZATION * x[s:e, i].mean()),
-                oos_sharpe=sharpe(oos.iloc[e - oos_start : end - oos_start]),
-            )
-        )
-    return WalkForward(windows=tuple(windows), returns=oos)
+    return result.returns.loc[dates[bounds[0][1] : bounds[-1][2]]]

@@ -34,9 +34,9 @@ def best_trial(returns: npt.ArrayLike) -> int:
 
 
 @overload
-def annualize(daily_sharpe: float) -> float: ...
+def annualize(daily_sharpe: float, days_per_year: int = ...) -> float: ...
 @overload
-def annualize(daily_sharpe: Matrix) -> Matrix: ...
-def annualize(daily_sharpe: float | Matrix) -> float | Matrix:
+def annualize(daily_sharpe: Matrix, days_per_year: int = ...) -> Matrix: ...
+def annualize(daily_sharpe: float | Matrix, days_per_year: int = ANNUALIZATION) -> float | Matrix:
     """The annualized Sharpe ratio: sqrt(A) times the daily one."""
-    return math.sqrt(ANNUALIZATION) * daily_sharpe
+    return math.sqrt(days_per_year) * daily_sharpe

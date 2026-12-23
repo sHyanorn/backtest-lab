@@ -108,6 +108,12 @@ class Grid:
         )
 
     @property
+    def varied(self) -> tuple[str, ...]:
+        """The ordered axes with more than one value, the only ones with neighbours."""
+        axes = zip(self.names, self.ordered, self.shape, strict=True)
+        return tuple(name for name, ordered, size in axes if ordered and size > 1)
+
+    @property
     def size(self) -> int:
         """The number of trials, exact for any grid; len() raises above sys.maxsize."""
         return math.prod(self.shape)

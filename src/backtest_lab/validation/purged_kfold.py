@@ -7,7 +7,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from backtest_lab.engine.backtest import INFORMATION_SPAN
-from backtest_lab.engine.metrics import sharpe
+from backtest_lab.engine.metrics import ANNUALIZATION, sharpe
 from backtest_lab.validation.selection import best_trial
 
 type Index = npt.NDArray[np.intp]
@@ -74,7 +74,9 @@ class PurgedCV:
         return self.score / self.train_score if self.train_score > 0 else None
 
 
-def purged_cv(returns: pd.DataFrame, k: int, embargo: int | None) -> PurgedCV:
+def purged_cv(
+    returns: pd.DataFrame, k: int, embargo: int | None, days_per_year: int = ANNUALIZATION
+) -> PurgedCV:
     """Select the best trial on each fold's purged training rows; score it on the test fold.
 
     An `embargo` of None is ceil(0.01 T) rows."""
@@ -91,8 +93,8 @@ def purged_cv(returns: pd.DataFrame, k: int, embargo: int | None) -> PurgedCV:
                 test_end=pd.Timestamp(returns.index[test[-1]]),
                 n_train=len(train),
                 trial=trial,
-                train_sharpe=sharpe(x[train, trial]),
-                test_sharpe=sharpe(x[test, trial]),
+                train_sharpe=sharpe(x[train, trial], days_per_year=days_per_year),
+                test_sharpe=sharpe(x[test, trial], days_per_year=days_per_year),
             )
         )
     return PurgedCV(folds=tuple(folds), embargo=h)
