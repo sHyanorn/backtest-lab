@@ -6,9 +6,10 @@ The reference for testing a strategy of your own, in the order of use. It builds
 
 `python -m backtest_lab.data.update --csv FILE...` stores each file's bars in `data/` under the ticker its name gives: `XYZ.csv` is XYZ.
 
-- Files written by yfinance's `Ticker.history()` with its default settings have the format.
+- Files written by yfinance's `Ticker.history()` with its default settings have the format. Their last row has no prices while the day is open, and is left out with a warning.
 - Any other needs the columns date, open, high, low, close and optionally volume, in any order and case, then one row per trading day, oldest first, with the date as YYYY-MM-DD and plain numbers, without currency signs or thousands separators. Beyond these, `Adj Close` and yfinance's dividend and split columns, a column is refused.
-- Prices must be adjusted for splits and dividends, or come with an `Adj Close` column to adjust them by.
+- Prices must be adjusted for splits and dividends, or come with an `Adj Close` column to adjust them by. The warning of a jump names the split it may come from.
+- Rows are days: a file of weekly or monthly bars is refused. Yearly figures count 252 rows a year, so prices with a bar on every day, such as BTC-USD, import with a warning: a CAGR of 45.8% shows as 29.7%, and volatility and Sharpe ratios are 1.2 times what a report shows. The verdicts and p-values stay the same.
 
 The import runs the quality checks of fetched prices, prints each warning and error with its ticker and date, and stores nothing if a file has an error (D050).
 
@@ -18,7 +19,7 @@ Without `--csv`, `data.update` fetches Yahoo's prices for the nine ETFs and six 
 
 The README shows the shape of a strategy (D049). A weight is a fraction of the capital, a negative one is a short, and the sizes in a row add up to 1 at most (D015).
 
-After the first full row of weights, a row empty in every column holds the shares, so a monthly rebalance sets its targets on the first close of each month alone (D066). Write 0 to be flat.
+After the first full row of weights, a row empty in every column holds the shares, so a monthly rebalance sets its targets on the first close of each month alone (D066). Write 0 to be flat. True and False count as 1 and 0.
 
 Strategies do not see their fills: targets and order prices come from the data alone, which are the daily open, high, low and close and the macro series, without volume.
 
@@ -84,7 +85,7 @@ A row of `result.trades` runs from the fill that opens a position to the one tha
 
 ## Costs, borrow fee and cash
 
-`Costs(fee_bps=1, slippage_bps=5, borrow_bps=25)` are the defaults. Fees and slippage are per side.
+`Costs(fee_bps=1, slippage_bps=5, borrow_bps=25)` are the defaults. Fees and slippage are per side. A search takes other costs as its fourth argument, `run_grid(AboveAverage, grid, data, Costs(fee_bps=2, slippage_bps=10))` with `Costs` from `backtest_lab.engine.backtest`, and its report uses them for buy and hold too.
 
 - **Shorts** pay 25 bps a year on their value, the cost to borrow D'Avolio (2002) finds across a lender's loans. `Costs(borrow_bps=...)` and a request's `costs.borrow_bps` set one rate, or a rate for each ticker shorted. The registered studies pay none (D056).
 - **Cash** earns nothing (D015). `MarketData.with_cash_rate` and a sweep's `cash_rate` set a daily rate, or with `"DGS3MO"` the 3-month Treasury rate of each day, which reports record (D051, D052). That needs the series in the data: run `data.update` without `--csv` once, then use `MarketData(load_prices(con, ["XYZ"]), {"DGS3MO": macro_series(con, "DGS3MO")})` with `con = connect(Path("data/raw"))`, all three from `backtest_lab.data.store`.
@@ -93,6 +94,8 @@ A row of `result.trades` runs from the fill that opens a position to the one tha
 
 `check_no_lookahead` recomputes the weights and order prices of up to 20 closes on the data known then, and raises an error if any differ. `run_grid` puts the grid's first and last settings through it before any trial runs. A look-ahead that shows only in other settings or at other closes passes, and a strategy whose numbers depend on how many rows it gets fails (D064).
 
+The check cannot see into a signal computed outside `weights`, such as a file of predictions that `weights` reads. Make the forecast for a date from data up to that date's close, and fit the model that makes it on such data alone. A file that holds the next day's return passes every check.
+
 ## Searches
 
 **Days.** `run_grid` warns before it runs when the grid leaves fewer days than a report needs, 1,512 that all its settings share (D064).
@@ -100,6 +103,8 @@ A row of `result.trades` runs from the fill that opens a position to the one tha
 **Notebooks.** Worker processes import the strategy's class from a file, so one defined in a notebook runs its trials in the calling process, with a warning (D053).
 
 **The ledger.** The deflated Sharpe ratio and PBO account for every grid run in the ledger on the same dates. Without a ledger, a report counts its own grid and says so (D055). The dashboard's sweeps count earlier sweeps on the same data in the same way (D048).
+
+A study is one question asked of one set of prices, with every grid you try on the way to its answer. The bar of the deflated Sharpe ratio rises with the spread of the Sharpe ratios on the ledger, so a poor grid makes a good one harder to pass. Keep the grid on the ledger all the same if it was part of the search, and give another question a ledger of its own.
 
 - A grid run again counts once while its returns repeat, and again once a change to the code changes them.
 - `ledger.load(id, AboveAverage)` reloads a grid for another report; a built-in strategy run by its name needs no class. Classes are compared by name alone, so pass the code the grid was run with.
@@ -133,4 +138,18 @@ Holdout split: red. Picked on the first 70% of the history, the best setting's S
 Walk-forward analysis: red. Re-picking the best setting every 252 days on the previous 1260 days and trading it on the next period, it kept -34% of the in-sample return rate; the out-of-sample Sharpe ratio was -0.26.
 ```
 
+When the probability of backtest overfitting alone is red or yellow, picking the best setting added little over picking any of them. The settings may be equally good or equally lucky, and the p-values against buy and hold tell more.
+
 The report also compares the selected setting with buy and hold as descriptive figures, outside the verdict; the p-values of `compare` are the test ([METHODS.md](METHODS.md#8-data-snooping-tests-against-a-benchmark-reality-check-spa-and-stepm)). [REPORT.md](REPORT.md) describes every field of `report.json` and each verdict's thresholds.
+
+### A strategy on several tickers
+
+`build_report` takes one ticker for its descriptive figures, such as an index fund that holds the same market. For the p-values, hold what the strategy chooses from: an equal weight in each ticker that has a price. After `trials` in `search.py`:
+
+```python
+from backtest_lab.engine.backtest import run
+
+priced = data.prices.close.notna()
+equal = priced.div(priced.sum(axis=1), axis=0)
+held = run(equal, data.prices, trials.costs).returns[trials.returns.index].to_numpy()
+```

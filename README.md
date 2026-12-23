@@ -99,7 +99,7 @@ sharpe_difference: p-value 1.000
 mean_difference: p-value 1.000
 ```
 
-- **The verdict** is the worst of eight checks: pass, borderline or fail. A pass, on every check, says that the winner's Sharpe ratio is above zero and unlikely to be a product of the search alone.
+- **The verdict** is the worst of eight checks: pass, borderline or fail. A pass, on every check, says that the winner's Sharpe ratio is above zero and unlikely to be a product of the search alone. When PBO alone falls short, picking the best setting added little over picking any of them; the settings may be equally good or equally lucky, and the p-values tell more.
 - **The p-values** test the whole grid against buy and hold, in Sharpe ratio and in mean return. At 0.05 or less, there is evidence that some setting beats it, with the size of this grid allowed for, but not your other grids or the use of two criteria. The 1.000 here says that no setting is even ahead of it.
 - **The ledger** keeps every grid you run, and a report counts all of them on the same dates. Keep one ledger per study.
 
@@ -109,7 +109,7 @@ mean_difference: p-value 1.000
 | Walk-forward analysis | With the setting picked again every year, how does the next year go? |
 | Purged cross-validation | Does the pick hold on held-out folds, with overlapping days removed? |
 | Probability of backtest overfitting (PBO) | How often does the winner on one half of the history rank in the bottom half on the other? |
-| Deflated Sharpe ratio (DSR) | How probable is a true Sharpe ratio above what luck alone gives the best of as many settings? |
+| Deflated Sharpe ratio (DSR) | How probable is a true Sharpe ratio above a bar that rises with the number of settings and the spread of their Sharpe ratios? |
 | Probabilistic Sharpe ratio | How probable is a true Sharpe ratio above zero, with the search ignored? |
 | Minimum backtest length | Is the history long enough for that many settings? |
 | Parameter sensitivity | Do neighbouring settings keep the Sharpe ratio? |
@@ -171,7 +171,7 @@ cd web && npm ci && npm test && npm run build && npx playwright install chromium
 
 - **A pass is no proof of timing ability.** In a market that rose over the sample, a long-only setting with no timing ability often comes out borderline or passing. No check compares it with buy and hold; only the p-values do.
 - **A report needs six years of prices, and a pass ten independent settings.** The six years are 1,512 trading days that all settings share. PBO and DSR cannot pass with fewer than 10 effectively independent settings, and the 19 averages above count as about 3.
-- **The look-ahead check is partial.** A search stops when its first or last setting reads later prices at one of up to 20 closes. A look-ahead that shows only elsewhere [passes](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#the-look-ahead-check).
+- **The look-ahead check is partial.** A search stops when its first or last setting reads later prices at one of up to 20 closes. A look-ahead that shows only elsewhere [passes](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#the-look-ahead-check). So does a signal computed outside `weights`, such as a file of predictions: make the forecast for a date from data up to that date's close, model fitting included.
 - **Cash earns nothing and shorts pay 25 bps a year** unless you [set other rates](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#costs-borrow-fee-and-cash).
 - **The fetched data know the future in two ways.** The individual stocks were chosen because they exist today, which is [survivorship bias](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS.md#d009-instrument-universe), and macro data is the [latest revised vintage](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS.md#d010-macro-publication-lag-and-revisions).
 
