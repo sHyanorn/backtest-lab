@@ -503,3 +503,10 @@
 - `release.yml` uploads the wheel and the source archive to PyPI by Trusted Publishing, which stores no token: a job of its own in the environment `pypi` holds the only right to upload. It gets the files the build job checked, and the job after it puts the same files on the release page and makes the tag, so a failed upload leaves neither and the run can be started again. A second run by hand waits for the first, so two commits cannot each upload a part of one version
 - PyPI shows README.md by itself, so its links are absolute and lead to main, and a test refuses a relative one
 - Limit: an upload is final and the tag comes after it, so a change to a workflow file that lands on main while a release runs (D068) leaves the version on PyPI without a tag or a release page
+
+## D070 The package states version ranges
+- Date: 2026-12-23
+- Every dependency was pinned to one version, so an install replaced the user's pandas or failed beside a package that needs another
+- `pyproject.toml` now states the lowest versions tested and no upper bound, and names numpy, which the package imports. pandas starts at 2.2.3. pydantic starts at 2.10.0, since 2.9.0 cannot build the report models, and fastapi at 0.133.0, the first that allows the starlette whose test client the tests use
+- The repository's own runs stay on `uv.lock`, which keeps every version it had, so the committed results and the notebook are unchanged. The CI job `ranges` runs the tests on the lowest versions and on the newest
+- pandas 2 holds the returns `run_grid` builds by row and pandas 3 by column, and sums in another order differ in the last digits, so under pandas 2 a reloaded sweep's report differed from the first one. `run_grid` now orders them by column, which leaves every result on the locked versions with the same bits. On the lowest versions a few statistics differ from those by less than 1e-14 of their value

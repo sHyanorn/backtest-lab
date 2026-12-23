@@ -187,6 +187,7 @@ source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
     { name = "fastapi" },
+    { name = "numpy" },
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "pydantic" },
@@ -213,13 +214,14 @@ notebook = [
 
 [package.metadata]
 requires-dist = [
-    { name = "duckdb", specifier = "==2.0.0" },
-    { name = "fastapi", specifier = "==0.162.2" },
-    { name = "pandas", specifier = "==3.1.1" },
-    { name = "pyarrow", specifier = "==26.0.1" },
-    { name = "pydantic", specifier = "==2.14.3" },
-    { name = "uvicorn", specifier = "==0.54.0" },
-    { name = "yfinance", specifier = "==1.8.0" },
+    { name = "duckdb", specifier = ">=1.1.0" },
+    { name = "fastapi", specifier = ">=0.133.0" },
+    { name = "numpy", specifier = ">=2.0.0" },
+    { name = "pandas", specifier = ">=2.2.3" },
+    { name = "pyarrow", specifier = ">=17.0.0" },
+    { name = "pydantic", specifier = ">=2.10.0" },
+    { name = "uvicorn", specifier = ">=0.30.0" },
+    { name = "yfinance", specifier = ">=0.2.66" },
 ]
 
 [package.metadata.requires-dev]

@@ -51,7 +51,7 @@ def synthetic_market(
 ) -> MarketData:
     """Random-walk bars for `tickers` (daily log drift each), no macro data."""
     rng = np.random.default_rng(seed)
-    dates = pd.bdate_range("2000-01-03", periods=n).as_unit("us")
+    dates = pd.date_range("2000-01-03", periods=n, freq="B", unit="us")
     k = len(tickers)
     close = pd.DataFrame(
         100 * np.exp(np.cumsum(rng.normal(drift, 0.01, (n, k)), axis=0)),

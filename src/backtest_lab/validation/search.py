@@ -421,6 +421,9 @@ def run_grid(
     dates = data.prices.close.index[1:]
     keep = dates >= max(live)
     matrix = np.column_stack([r for r, _ in outputs])[keep]
+    # By column, as pandas 3 and Parquet files hold it. pandas 2 would keep the order by row,
+    # over which the statistics differ in the last digits.
+    matrix = np.asfortranarray(matrix)
     returns = pd.DataFrame(matrix, index=dates[keep], columns=pd.RangeIndex(len(params)))
     trials = Trials(
         strategy=strategy,
