@@ -36,6 +36,9 @@ CSV_OPTIONAL = ("volume", "adj close")
 # yfinance's prices allow for these; a split is only looked at to see that they do.
 CSV_IGNORED = ("dividends", "stock splits", "capital gains")
 
+# The median days between rows from which a file does not hold daily bars (D073)
+MIN_DAYS_APART = 5
+
 type Fetcher = Callable[[str, date | None, date], pd.DataFrame]
 
 
@@ -80,9 +83,11 @@ def read_csv(path: Path) -> pd.DataFrame:
     adj close, in any order and case; the dividends, stock splits and capital gains that
     yfinance adds are ignored. Each row is a trading day, oldest first, with the date as
     YYYY-MM-DD, a time of 00:00 and a zone after it cut off, and a number in every other
-    field; blank rows are skipped. With an adj close, the open, high and low are adjusted by
-    its ratio to the close and the close is the adjusted one; without, prices are used as
-    given, and a file whose close moves by the ratio of a split on its day is refused.
+    field; blank rows are skipped, and a last row without any price, as yfinance writes for
+    a day that is still open, is NaN. With an adj close, the open, high and low are adjusted
+    by its ratio to the close and the close is the adjusted one; without, prices are used as
+    given, and a file whose close moves by the ratio of a split on its day is refused, as are
+    weekly and monthly bars.
     """
 
     def refuse(row: int, expected: str) -> NoReturn:
@@ -106,6 +111,7 @@ def read_csv(path: Path) -> pd.DataFrame:
     if not set(CSV_COLUMNS) <= set(names) <= known or len(set(names)) < len(names):
         wanted = f"{', '.join(CSV_COLUMNS)} and optionally {' and '.join(CSV_OPTIONAL)}"
         refuse(1, f"the columns {wanted}, got {','.join(header)!r}")
+    last = max((i for i, row in enumerate(rows, start=1) if row), default=0)
     dates: list[date] = []
     bars: list[dict[str, float]] = []
     for row_number, row in enumerate(rows[1:], start=2):
@@ -130,6 +136,9 @@ def read_csv(path: Path) -> pd.DataFrame:
         if dates and day <= dates[-1]:
             refuse(row_number, f"a date after {dates[-1]}, got {text!r}")
         dates.append(day)
+        if row_number == last and not any(fields.get(n) for n in (*CSV_COLUMNS[1:], "adj close")):
+            bars.append({})
+            continue
         bar = {}
         for name, value in fields.items():
             if name in CSV_IGNORED and not (name == "stock splits" and value):
@@ -153,6 +162,12 @@ def read_csv(path: Path) -> pd.DataFrame:
     kept = [name for name in names if name not in ("date", *CSV_IGNORED)]
     df = pd.DataFrame(bars, columns=kept, dtype="float64")
     df.index = pd.DatetimeIndex(dates, name="date").as_unit("us")
+    apart = df.index.to_series().diff().dt.days.median()
+    if apart >= MIN_DAYS_APART:
+        raise ValueError(
+            f"{path}: expected one row per trading day, got rows that are mostly {apart:.0f} days "
+            "apart, as weekly or monthly bars are"
+        )
     if "adj close" in df:
         factor = df["adj close"] / df["close"]
         for name in ("open", "high", "low"):

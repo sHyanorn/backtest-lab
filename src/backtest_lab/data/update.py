@@ -37,8 +37,11 @@ from backtest_lab.data.quality import (
 )
 from backtest_lab.data.store import macro_file, price_file, raw_dir
 from backtest_lab.data.universe import TICKERS
+from backtest_lab.engine.metrics import ANNUALIZATION
 
 PAUSE_SECONDS = 1.0  # between Yahoo requests, to stay under its rate limit
+# Rows per weekday above which an import trades at weekends too, about 300 rows a year (D073)
+MAX_WEEKDAY_SHARE = 1.15
 
 
 def _update_price(ticker: str, raw: Path, full: bool) -> prices.UpdateKind:
@@ -107,6 +110,13 @@ def run(
 def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
     """Read and check the prices of every CSV file, then store them if none has an error."""
     frames = {path.stem: prices.read_csv(path) for path in files}
+    issues = []
+    for ticker, df in frames.items():
+        if df["close"].iloc[-1:].isna().any():  # only a last row can lack its prices
+            detail = "the last row has no prices and is left out"
+            date = f"{df.index[-1]:%Y-%m-%d}"
+            issues.append(Issue("missing_price", Severity.WARNING, ticker, date, detail))
+            frames[ticker] = df.iloc[:-1]
     # The dates of the prices already stored are trading days too, so one file's missing
     # days are found; with none stored, a run of weekdays without a file's bar is a gap of
     # that file alone, since such a run can hold holidays.
@@ -117,10 +127,20 @@ def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
     calendar = dict.fromkeys(frames, trading_days(stored)) if stored else weekday_gaps(frames)
     # A file that ends before the others covers the range its user chose, such as that of
     # a delisted stock, so it is only a warning here.
-    issues = [
+    issues += [
         replace(i, severity=Severity.WARNING) if i.check == "stale" else i
         for i in check_prices(frames, calendar)
     ]
+    for ticker, df in frames.items():
+        first, last = df.index.min(), df.index.max()
+        if len(df) and len(df) > MAX_WEEKDAY_SHARE * len(pd.bdate_range(first, last)):
+            yearly = 365.25 * len(df) / ((last - first).days + 1)
+            detail = (
+                f"about {yearly:.0f} rows a year, but yearly figures count {ANNUALIZATION}: "
+                "returns, volatility and Sharpe ratios come out too small, and lengths in years "
+                "too long"
+            )
+            issues.append(Issue("rows_per_year", Severity.WARNING, ticker, None, detail))
     # data.update fetches the universe's tickers, so it would replace these prices unseen.
     issues += [
         Issue(

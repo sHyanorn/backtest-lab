@@ -168,6 +168,11 @@ GOOD = "date,open,high,low,close\n2024-01-02,10,11,9,10.5\n2024-01-03,10.5,11,10
         (GOOD + "2024-01-03,10.8,11,10,10.9\n", "row 4: expected a date after 2024-01-03"),
         (GOOD + "2024-01-04,10.8,11,,10.9\n", "row 4: expected a number for low, got ''"),
         (GOOD + "\n2024-01-04,10.8,11,10\n", "row 5: expected 5 fields, got 4"),
+        (
+            GOOD + "2024-01-04,,,,\n2024-01-05,10.8,11,10,10.9\n",
+            "row 4: expected a number for open",
+        ),
+        (GOOD + "2024-01-04,,,,10.9\n", "row 4: expected a number for open, got ''"),
         (GOOD + "2024-01-04,10.8,11,nan,10.9\n", "row 4: expected a number for low, got 'nan'"),
         (GOOD + "2024-01-04,10.8,11,10,inf\n", "row 4: expected a number for close, got 'inf'"),
         (GOOD + "2024-01-04," + "1" * 131073 + "\n", "line 4: field larger than field limit"),
@@ -226,6 +231,50 @@ def test_a_split_the_prices_allow_for_or_too_small_to_tell_imports(
 2024-01-03,{close},11,5,{close},{split}
 """
     assert _import(tmp_path, "XYZ.csv", text) == 0
+
+
+@pytest.mark.parametrize("text", [HISTORY, ADJUSTED])
+def test_a_last_row_without_prices_is_left_out_with_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    # yf.Ticker.history() writes the day's volume without its prices while the day is open.
+    day = "2024-03-12 00:00:00-04:00"
+    row = f"{day},,,,,1200000,0.0,0.0,0.0" if text is HISTORY else f"{day},,,,,,1200000"
+    assert _import(tmp_path, "XYZ.csv", f"{text}{row}\n\n") == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "WARNING missing_price XYZ 2024-03-12: the last row has no prices and is left out"
+    ]
+    close = load_prices(connect(raw_dir(tmp_path / "data")), ["XYZ"]).close["XYZ"]
+    assert close.tolist() == [10.5, 10.8, 11.0]
+
+
+def _dated(dates: pd.DatetimeIndex) -> str:
+    bars = _bars(synthetic_market(n=len(dates), seed=4).prices)
+    return bars.assign(date=dates.strftime("%Y-%m-%d")).to_csv(index=False)
+
+
+def test_a_csv_with_a_bar_on_every_day_of_the_week_warns_of_its_yearly_figures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _dated(pd.date_range("2020-01-01", periods=1000))
+    assert _import(tmp_path, "BTC-USD.csv", text) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "WARNING rows_per_year BTC-USD: about 365 rows a year, but yearly figures count 252: "
+        "returns, volatility and Sharpe ratios come out too small, and lengths in years too long"
+    ]
+
+
+@pytest.mark.parametrize(("freq", "days"), [("W-FRI", 7), ("MS", 31)])
+def test_weekly_and_monthly_bars_are_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], freq: str, days: int
+) -> None:
+    text = _dated(pd.date_range("2000-01-01", periods=300, freq=freq))
+    assert _import(tmp_path, "XYZ.csv", text) == 1
+    assert capsys.readouterr().err == (
+        f"{tmp_path / 'XYZ.csv'}: expected one row per trading day, got rows that are mostly "
+        f"{days} days apart, as weekly or monthly bars are\n"
+    )
+    assert not (tmp_path / "data").exists()
 
 
 def test_csv_prices_pass_the_quality_checks(
@@ -296,7 +345,7 @@ def test_a_csv_import_prints_its_warnings(
     bars.loc[before, ["open", "high", "low", "close"]] *= 2
     assert _import(tmp_path, "XYZ.csv", bars.to_csv(index=False)) == 0
     assert capsys.readouterr().out.splitlines()[1:] == [
-        f"WARNING jump XYZ {split}: log return -0.685"
+        f"WARNING jump XYZ {split}: log return -0.685, possibly a 2:1 split without adjustment"
     ]
 
 
