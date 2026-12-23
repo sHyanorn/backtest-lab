@@ -13,8 +13,11 @@ from backtest_lab.strategies import MarketData
 from backtest_lab.validation.search import Grid, run_grid
 from backtest_lab.validation.selection import best_trial
 from backtest_lab.validation.walk_forward import (
+    WalkForward,
+    Window,
     holdout,
     walk_forward,
+    walk_forward_returns,
     window_bounds,
 )
 from tests.factories import synthetic_market
@@ -119,6 +122,36 @@ def test_fixed_parameters_reproduce_the_trial_after_entry(cash: bool) -> None:
     expected = trials.returns[0].loc[result.returns.index]
     # The first OOS day enters from cash; afterwards no parameter ever changes.
     np.testing.assert_allclose(result.returns.iloc[1:], expected.iloc[1:], rtol=0, atol=1e-15)
+
+
+def test_without_prices_the_picks_own_returns_are_stitched() -> None:
+    returns = _matrix(600, 5, seed=1)
+    result = walk_forward_returns(returns, is_len=200, oos_len=100, anchored=False)
+    assert [w.trial for w in result.windows] == [
+        best_trial(returns.iloc[s : s + 200]) for s in (0, 100, 200, 300)
+    ]
+    assert len({w.trial for w in result.windows}) > 1
+    expected = [returns.iloc[200 + 100 * k : 300 + 100 * k, w.trial] for k, w in _numbered(result)]
+    pd.testing.assert_series_equal(result.returns, pd.concat(expected))
+
+
+def test_without_prices_only_the_cost_of_a_switch_is_missing() -> None:
+    data = synthetic_market(n=900, seed=5)
+    grid = Grid.of({"fast": [5, 10], "slow": [20, 40]})
+    trials = run_grid("ma_crossover", grid, data, Costs(fee_bps=50.0), processes=1)
+    engine = walk_forward(trials, data, is_len=200, oos_len=100, anchored=False)
+    own = walk_forward_returns(trials.returns, is_len=200, oos_len=100, anchored=False)
+    assert [(w.trial, w.is_sharpe, w.is_return) for w in own.windows] == [
+        (w.trial, w.is_sharpe, w.is_return) for w in engine.windows
+    ]
+    gap = own.returns - engine.returns
+    apart = gap.index[gap.abs() > 1e-12]
+    first_days = {w.oos_start for w in own.windows}
+    assert len(apart) > 0 and set(apart) <= first_days
+
+
+def _numbered(result: WalkForward) -> list[tuple[int, Window]]:
+    return list(enumerate(result.windows))
 
 
 def test_stitched_series_pays_the_trials_costs() -> None:

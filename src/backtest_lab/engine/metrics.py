@@ -4,7 +4,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-ANNUALIZATION = 252
+ANNUALIZATION = 252  # trading days a year, unless a caller counts others (D075)
 ZERO_TOL = 1e-12  # a standard deviation below this counts as zero (D020)
 
 type Returns = pd.Series | npt.ArrayLike
@@ -23,44 +23,47 @@ def _ratio(num: float, den: float) -> float:
     return float(num / den) if den >= ZERO_TOL else float("nan")
 
 
-def cagr(returns: Returns) -> float:
+def cagr(returns: Returns, days_per_year: int = ANNUALIZATION) -> float:
     r = _array(returns)
     if len(r) == 0:
         return float("nan")
     wealth = float(np.prod(1 + r))
-    return wealth ** (ANNUALIZATION / len(r)) - 1 if wealth > 0 else float("nan")
+    return wealth ** (days_per_year / len(r)) - 1 if wealth > 0 else float("nan")
 
 
-def annual_volatility(returns: Returns) -> float:
+def annual_volatility(returns: Returns, days_per_year: int = ANNUALIZATION) -> float:
     r = _array(returns)
     if len(r) < 2:
         return float("nan")
     s = float(np.std(r, ddof=1))
-    return 0.0 if s < ZERO_TOL else float(s * np.sqrt(ANNUALIZATION))
+    return 0.0 if s < ZERO_TOL else float(s * np.sqrt(days_per_year))
 
 
-def sharpe(returns: Returns, risk_free: float = 0.0) -> float:
+def sharpe(returns: Returns, risk_free: float = 0.0, days_per_year: int = ANNUALIZATION) -> float:
     excess = _array(returns) - risk_free
     if len(excess) < 2:
         return float("nan")
-    return float(np.sqrt(ANNUALIZATION)) * _ratio(
+    return float(np.sqrt(days_per_year)) * _ratio(
         float(excess.mean()), float(np.std(excess, ddof=1))
     )
 
 
-def downside_deviation(returns: Returns, target: float = 0.0) -> float:
+def downside_deviation(
+    returns: Returns, target: float = 0.0, days_per_year: int = ANNUALIZATION
+) -> float:
     r = _array(returns)
     if len(r) == 0:
         return float("nan")
     shortfall = np.minimum(r - target, 0.0)
-    return float(np.sqrt(ANNUALIZATION) * np.sqrt(np.mean(shortfall**2)))
+    return float(np.sqrt(days_per_year) * np.sqrt(np.mean(shortfall**2)))
 
 
-def sortino(returns: Returns, target: float = 0.0) -> float:
+def sortino(returns: Returns, target: float = 0.0, days_per_year: int = ANNUALIZATION) -> float:
     r = _array(returns)
     if len(r) == 0:
         return float("nan")
-    return _ratio(ANNUALIZATION * float(np.mean(r - target)), downside_deviation(r, target))
+    mean = days_per_year * float(np.mean(r - target))
+    return _ratio(mean, downside_deviation(r, target, days_per_year))
 
 
 def drawdown_curve(
@@ -78,17 +81,17 @@ def max_drawdown(returns: Returns) -> float:
     return float(np.min(drawdown, initial=0.0))
 
 
-def calmar(returns: Returns) -> float:
+def calmar(returns: Returns, days_per_year: int = ANNUALIZATION) -> float:
     mdd = max_drawdown(returns)
-    return _ratio(cagr(returns), abs(mdd))
+    return _ratio(cagr(returns, days_per_year), abs(mdd))
 
 
-def summarize(returns: Returns) -> dict[str, float]:
+def summarize(returns: Returns, days_per_year: int = ANNUALIZATION) -> dict[str, float]:
     return {
-        "cagr": cagr(returns),
-        "annual_volatility": annual_volatility(returns),
-        "sharpe": sharpe(returns),
-        "sortino": sortino(returns),
+        "cagr": cagr(returns, days_per_year),
+        "annual_volatility": annual_volatility(returns, days_per_year),
+        "sharpe": sharpe(returns, days_per_year=days_per_year),
+        "sortino": sortino(returns, days_per_year=days_per_year),
         "max_drawdown": max_drawdown(returns),
-        "calmar": calmar(returns),
+        "calmar": calmar(returns, days_per_year),
     }

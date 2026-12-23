@@ -25,6 +25,19 @@ def test_methods_test_vector() -> None:
     assert metrics.downside_deviation(R) == pytest.approx(0.6044832504, abs=1e-10)
 
 
+def test_days_per_year_reach_every_yearly_figure() -> None:
+    got = metrics.summarize(R, 365)
+    expected = {
+        "cagr": ep.annual_return(np.array(R), annualization=365),
+        "annual_volatility": ep.annual_volatility(np.array(R), annualization=365),
+        "sharpe": ep.sharpe_ratio(np.array(R), annualization=365),
+        "sortino": ep.sortino_ratio(np.array(R), annualization=365),
+        "max_drawdown": -0.10,
+        "calmar": ep.annual_return(np.array(R), annualization=365) / 0.10,
+    }
+    assert got == pytest.approx(expected, rel=1e-10)
+
+
 def test_first_day_loss_is_a_drawdown() -> None:
     assert metrics.max_drawdown([-0.05, 0.02]) == pytest.approx(-0.05)
 
