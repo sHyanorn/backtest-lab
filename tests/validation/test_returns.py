@@ -270,6 +270,16 @@ def test_the_report_says_what_the_returns_cannot_tell() -> None:
     assert checks.deflated_sharpe.summary.endswith(counted)
 
 
+def test_a_winner_that_never_trades_has_no_sharpe_ratio_to_keep() -> None:
+    frame = _returns().sub(0.003).assign(c=0.0)
+    holdout = report_returns(frame).checks.holdout
+    assert holdout.verdict == "red" and holdout.details.params == {"setting": "c"}
+    assert holdout.summary == (
+        "Picked on the first 70% of the history, the best setting had the same return on every "
+        "day of it, so it has no Sharpe ratio to keep over the remaining 1.9 years."
+    )
+
+
 # Units (point 4), at the scale of real instruments
 
 
@@ -374,7 +384,8 @@ def test_a_column_of_interest_or_without_trades_is_returns() -> None:
     frame["b"] = np.linspace(0.00001, 0.0002, DAYS)
     frame["c"] = 0.0
     frame["d"] = 0.0001
-    assert report_returns(frame, "b").strategy.n_trials == 3
+    with pytest.warns(UserWarning, match="'b' varies by"):  # interest moves less than a stock
+        assert report_returns(frame, "b").strategy.n_trials == 3
 
 
 def test_percent_and_equity_are_read_as_said() -> None:
@@ -427,6 +438,7 @@ def _set(row: int, column: str, value: float) -> Callable[[pd.DataFrame], pd.Dat
             "the row of 2010-01-15 follows that of 2010-01-15; expected one row per day",
         ),
         (lambda f: f[::-1], "expected one row per day, oldest first"),
+        (lambda f: f.set_axis([*f.index[:9], pd.NaT, *f.index[10:]]), "row 10 has no date"),
         (_set(20, "b", np.nan), "2010-02-01, column 'b': expected a number on every day"),
         (_set(-1, "c", np.nan), "column 'c': expected a number on every day"),
         (_set(20, "b", np.inf), "2010-02-01, column 'b': expected a finite number, got inf"),
@@ -478,6 +490,7 @@ def test_days_per_year_are_counted_and_compared_with_the_rows() -> None:
     with pytest.raises(ValueError, match="at least one day per year, got 0"):
         report_returns(returns, days_per_year=0)
     assert report.sample.years == DAYS / 365
+    assert f"over the remaining {0.3 * DAYS / 365:.1f} years" in report.checks.holdout.summary
     assert report.selected.metrics.sharpe == pytest.approx(
         np.sqrt(365 / 252) * np.float64(fewer.selected.metrics.sharpe)
     )
@@ -530,6 +543,11 @@ def test_the_first_column_is_the_date(tmp_path: Path, name: str, stamp: str) -> 
         ("date,a,b\n2024-01-02,1,1.2%\n", "row 2, column 'b': expected a number, got '1.2%'"),
         ("date,a,b\n2024-01-02,1\n", "row 2: expected 3 fields as in the header, got 2"),
         ("date,x=1,y=2\n2024-01-02,1\n", 'a name with a comma, such as "fast=10,slow=200", needs'),
+        (
+            "date;a;b\n2024-01-02;0,1;0,2\n",
+            "row 1: expected commas between the fields, got 'date;a",
+        ),
+        ("date\ta=1,b=2\n2024-01-02\t0.1\n", "row 1: expected commas between the fields, got 'da"),
     ],
 )
 def test_a_field_that_cannot_be_read_is_named(tmp_path: Path, text: str, message: str) -> None:
