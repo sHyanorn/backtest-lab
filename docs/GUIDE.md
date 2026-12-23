@@ -138,9 +138,31 @@ Holdout split: red. Picked on the first 70% of the history, the best setting's S
 Walk-forward analysis: red. Re-picking the best setting every 252 days on the previous 1260 days and trading it on the next period, it kept -34% of the in-sample return rate; the out-of-sample Sharpe ratio was -0.26.
 ```
 
-When the probability of backtest overfitting alone is red or yellow, picking the best setting added little over picking any of them. The settings may be equally good or equally lucky, and the p-values against buy and hold tell more.
+When the probability of backtest overfitting alone is red or yellow, picking the best setting added little over picking any of them. The settings may be equally good or equally lucky, and the p-values tell more.
 
-The report also compares the selected setting with buy and hold as descriptive figures, outside the verdict; the p-values of `compare` are the test ([METHODS.md](METHODS.md#8-data-snooping-tests-against-a-benchmark-reality-check-spa-and-stepm)). [REPORT.md](REPORT.md) describes every field of `report.json` and each verdict's thresholds.
+The report also compares the selected setting with buy and hold as descriptive figures, outside the verdict. [REPORT.md](REPORT.md) describes every field of `report.json` and each verdict's thresholds.
+
+### The p-values
+
+`compare` tests a whole grid against buy and hold ([METHODS.md](METHODS.md#8-data-snooping-tests-against-a-benchmark-reality-check-spa-and-stepm)), and `search.py` prints its p-values for a grid of your own. The dashboard has none, but stores each sweep's trials in `data/jobs`. This prints them for the newest sweep on SPY:
+
+```python
+from pathlib import Path
+
+from backtest_lab.data.store import connect, load_prices
+from backtest_lab.strategies import MarketData
+from backtest_lab.validation.report import buy_and_hold
+from backtest_lab.validation.search import Trials
+from backtest_lab.validation.snooping import compare
+
+newest = max(Path("data/jobs").glob("*/trials"), key=lambda path: path.stat().st_mtime)
+trials = Trials.load(newest)
+data = MarketData(load_prices(connect(Path("data/raw")), ["SPY"]))
+held = buy_and_hold("SPY", data, trials.costs)[trials.returns.index].to_numpy()
+tests = compare(trials.returns.to_numpy(), held, mean_block=10, reps=10_000, seed=0)
+for criterion, test in tests.items():
+    print(f"{criterion}: p-value {test.spa.consistent:.3f}")
+```
 
 ### A strategy on several tickers
 

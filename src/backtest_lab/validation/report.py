@@ -47,7 +47,7 @@ SENSITIVITY_YELLOW = 0.5
 # Fewer independent trials than this and a green or yellow PBO or DSR is not a verdict (D041)
 MIN_EFFECTIVE_TRIALS = 10
 # From this many times the threshold that luck alone gives on, the DSR summary says that the
-# settings differ by more than luck (D072)
+# settings differ by more than luck usually explains (D072)
 CLEAR_SPREAD = 2.0
 # The lines each verdict compares a percentage with; a summary keeps the percentage on
 # the same side of each, and a probability off 0% and 100% unless it is 0 or 1 (D042)
@@ -559,8 +559,8 @@ def _dsr_check(
     )
     if clear:
         summary += (
-            " The settings differ by more than luck explains, which raises the bar: luck alone "
-            f"would put it at {luck:.2f}."
+            " The settings differ by more than luck usually explains, which raises the bar: luck "
+            f"alone would put it at {luck:.2f}."
         )
     verdict, summary = trials.judge(probability_verdict(dsr), summary)
     return rs.DeflatedSharpeCheck(
@@ -727,7 +727,7 @@ def overall_summary(checks: rs.Checks) -> tuple[rs.Verdict, str]:
     if pbo_alone:
         tell_more = (
             "over picking any of them. The settings may be equally good or equally lucky, and "
-            "the p-values against buy and hold tell more."
+            "the p-values against buy and hold tell more (docs/GUIDE.md, The p-values)."
         )
         advice = f"picking the best setting may have added little {tell_more}"
         cause = f"picking the best setting added little or nothing {tell_more}"

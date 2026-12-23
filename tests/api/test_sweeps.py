@@ -3,6 +3,8 @@ import multiprocessing
 import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 import time
 from collections.abc import Sequence
 from contextlib import closing
@@ -556,3 +558,19 @@ def test_local_host_headers_are_served(client: TestClient, host: str) -> None:
 def test_other_host_headers_are_rejected(client: TestClient, host: str) -> None:
     # A page on another site that resolves its own name to 127.0.0.1 sends that name.
     assert client.get("/api/strategies", headers={"Host": host}).status_code == 400
+
+
+def test_the_guides_p_values_of_a_sweep_run_as_written(tmp_path: Path) -> None:
+    write_cache(tmp_path / "data")
+    with local_client(create_app(tmp_path / "data")) as client:
+        job_id = client.post("/api/sweeps", json=SWEEP).json()["id"]
+        assert wait(client, job_id)["status"] == "done"
+    guide = (Path(__file__).parents[2] / "docs" / "GUIDE.md").read_text(encoding="utf-8")
+    code = guide.split("### The p-values")[1].split("```python\n")[1].split("```")[0]
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, encoding="utf-8"
+    )
+    assert done.returncode == 0, done.stderr
+    assert re.fullmatch(
+        r"sharpe_difference: p-value \d\.\d{3}\nmean_difference: p-value \d\.\d{3}\n", done.stdout
+    )

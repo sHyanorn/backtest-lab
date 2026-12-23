@@ -474,7 +474,7 @@ def test_overall_summary_names_the_checks_that_cannot_be_assessed(
 
 TELL_MORE = (
     " The settings may be equally good or equally lucky, and the p-values against buy and "
-    "hold tell more."
+    "hold tell more (docs/GUIDE.md, The p-values)."
 )
 
 
@@ -532,7 +532,8 @@ def test_the_dsr_summary_calls_the_bar_luck_only_while_the_spread_is_that_of_luc
         assert "by chance" not in summary
         found = re.search(
             r"true Sharpe ratio beats the bar of (\d\.\d\d) is .+%\. The settings differ by more "
-            r"than luck explains, which raises the bar: luck alone would put it at (\d\.\d\d)\.$",
+            r"than luck usually explains, which raises the bar: luck alone would put it at "
+            r"(\d\.\d\d)\.$",
             summary,
         )
         assert found is not None and float(found[1]) >= 2 * float(found[2])
