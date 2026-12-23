@@ -1,6 +1,6 @@
 [project]
 name = "backtest-lab"
-version = "0.2.1"
+version = "0.3.0.dev0"
 description = "Backtesting platform that tests whether a strategy is overfit"
 readme = "README.md"
 license = "MIT"
@@ -26,6 +26,9 @@ classifiers = [
     "Topic :: Office/Business :: Financial :: Investment",
     "Typing :: Typed",
 ]
+
+[project.scripts]
+backtest-lab = "backtest_lab.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/sHyanorn/backtest-lab"
