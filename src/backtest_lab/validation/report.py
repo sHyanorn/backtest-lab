@@ -17,7 +17,7 @@ from backtest_lab.validation import report_schema as rs
 from backtest_lab.validation.ledger import OtherSweeps
 from backtest_lab.validation.pbo import cscv, n_combinations
 from backtest_lab.validation.purged_kfold import purged_cv
-from backtest_lab.validation.search import Trials
+from backtest_lab.validation.search import Grid, Params, Trials
 from backtest_lab.validation.selection import annualize, best_trial, ranking_daily_sharpe
 from backtest_lab.validation.sensitivity import heatmap, sensitivity
 from backtest_lab.validation.sharpe_stats import (
@@ -34,7 +34,7 @@ from backtest_lab.validation.sharpe_stats import (
     sharpe_moments,
     varying,
 )
-from backtest_lab.validation.walk_forward import holdout, walk_forward
+from backtest_lab.validation.walk_forward import WalkForward, holdout, walk_forward
 
 # Verdict thresholds, fixed before any real-data run (D022)
 RETENTION_GREEN = 0.5
@@ -75,6 +75,7 @@ class Settings:
     blocks: int = 16
     radius: int = 1
     alpha: float = 0.05
+    days_per_year: int = ANNUALIZATION  # no verdict depends on it (D075)
 
     @property
     def min_days(self) -> int:
@@ -151,8 +152,10 @@ def finite(x: float | None) -> float | None:
     return float(x) if x is not None and math.isfinite(x) else None
 
 
-def metrics_model(returns: npt.NDArray[np.float64]) -> rs.Metrics:
-    m = {k: finite(v) for k, v in summarize(returns).items()}
+def metrics_model(
+    returns: npt.NDArray[np.float64], days_per_year: int = ANNUALIZATION
+) -> rs.Metrics:
+    m = {k: finite(v) for k, v in summarize(returns, days_per_year).items()}
     return rs.Metrics(
         cagr=m["cagr"],
         annual_volatility=m["annual_volatility"],
@@ -217,6 +220,14 @@ def weekly_curve(
     return [d.date() for d in last["date"]], curve
 
 
+def check_sample(returns: pd.DataFrame, min_days: int) -> None:
+    n_days, n_trials = returns.shape
+    if n_trials < 2:
+        raise ValueError("a report needs at least two trials")
+    if n_days < min_days:
+        raise ValueError(f"the trials share {n_days} days; these settings need at least {min_days}")
+
+
 def build_report(
     trials: Trials,
     data: MarketData,
@@ -239,90 +250,120 @@ def build_report(
             f"the trials were run with the cash rate {trials.cash_rate!r}, the data have "
             f"{data.prices.recorded_cash_rate!r}"
         )
-    frame = trials.returns
-    x = frame.to_numpy(dtype=np.float64)
-    n_days, n_trials = x.shape
-    if n_trials < 2:
-        raise ValueError("a report needs at least two trials")
-    if n_days < settings.min_days:
-        raise ValueError(
-            f"the trials share {n_days} days; these settings need at least {settings.min_days}"
-        )
-    dates = pd.DatetimeIndex(frame.index)
-    years = n_days / ANNUALIZATION
-    params = trials.params
-    best = best_trial(x)
-    chosen = x[:, best]
-    bench = buy_and_hold(benchmark, data, trials.costs).loc[dates].to_numpy(dtype=np.float64)
+    returns = trials.returns
+    check_sample(returns, settings.min_days)
+    held = buy_and_hold(benchmark, data, trials.costs).loc[pd.DatetimeIndex(returns.index)]
 
     # Every trial run on the same data, on the dates all of them share
     if others is None and trials.ledger is not None:
         others = trials.ledger.others(trials, settings.min_days)
-    shared, tried = frame, x
+    tried = returns
     if others is not None and others.counted:
-        shared = pd.concat([frame, *(r for _, r in others.counted)], axis=1, join="inner")
-        if len(shared) < settings.min_days:
+        tried = pd.concat([returns, *(r for _, r in others.counted)], axis=1, join="inner")
+        if len(tried) < settings.min_days:
             raise ValueError(
-                f"the trials share {len(shared)} days with those of other sweeps; these "
+                f"the trials share {len(tried)} days with those of other sweeps; these "
                 f"settings need at least {settings.min_days}"
             )
-        tried = shared.to_numpy(dtype=np.float64)
-    n_tried = tried.shape[1]
+    walk = walk_forward(
+        trials,
+        data,
+        settings.is_days,
+        settings.oos_days,
+        anchored=settings.anchored,
+        days_per_year=settings.days_per_year,
+    )
+    return assemble(
+        returns,
+        trials.grid,
+        settings,
+        name=strategy_name(trials.strategy),
+        tried=tried,
+        scope=_scope(others, returns.shape[1], tried, settings.min_days),
+        walk=walk_forward_check(walk, settings),
+        benchmark=held.rename(f"{benchmark} buy and hold"),
+        costs=trials.costs,
+        cash_rate=trials.cash_rate,
+    )
+
+
+def assemble(
+    returns: pd.DataFrame,
+    grid: Grid,
+    settings: Settings,
+    *,
+    name: str,
+    tried: pd.DataFrame,
+    scope: str,
+    walk: rs.WalkForwardCheck,
+    benchmark: pd.Series | None,
+    p_values: rs.PValues | None = None,
+    costs: Costs | None = None,
+    cash_rate: float | str | None = None,
+) -> rs.Report:
+    """The report of `returns`, one column per point of `grid` in its order, whichever way
+    they were made (D075). `tried` holds these and every other trial that counts, which
+    `scope` names; `benchmark` is a series on the same dates under its name. Returns that
+    the engine did not make have no `costs`.
+    """
+    x = returns.to_numpy(dtype=np.float64)
+    n_days, n_trials = x.shape
+    dates = pd.DatetimeIndex(returns.index)
+    years = n_days / settings.days_per_year
+    params = grid.params()
+    best = best_trial(x)
+    chosen = x[:, best]
+    counted = tried.to_numpy(dtype=np.float64)
+    n_tried = counted.shape[1]
     moments = sharpe_moments(chosen)
-    daily_sharpe_variance = float(np.var(ranking_daily_sharpe(tried), ddof=1))
-    rho, rho_squared = average_correlation(tried), mean_squared_correlation(tried)
+    target = annualize(moments.daily_sharpe, settings.days_per_year)
+    daily_sharpe_variance = float(np.var(ranking_daily_sharpe(counted), ddof=1))
+    rho, rho_squared = average_correlation(counted), mean_squared_correlation(counted)
     # A trial that never trades adds no independent trial to the floor's count.
-    live = varying(tried).shape[1]
-    scope = _scope(others, n_trials, shared, settings.min_days)
+    live = varying(counted).shape[1]
     counts = _TrialCounts(
         n_tried,
         by_correlation=effective_trials(rho, n_tried),
         by_eigenvalue=effective_trials(rho_squared, n_tried),
         fewest=min(effective_trials(rho, live), effective_trials(rho_squared, live)),
     )
-
+    annual_sharpe = annualize(ranking_daily_sharpe(x), settings.days_per_year)
     checks = rs.Checks(
-        holdout=_holdout_check(trials, settings),
-        walk_forward=_walk_forward_check(trials, data, settings),
-        purged_cv=_purged_cv_check(trials, settings),
-        pbo=_pbo_check(tried, settings, counts, scope),
-        deflated_sharpe=_dsr_check(moments, daily_sharpe_variance, counts, rho, len(tried), scope),
-        track_record=_track_record_check(moments, years, settings.alpha),
-        min_backtest_length=_min_backtest_check(
-            counts.used, annualize(moments.daily_sharpe), years
+        holdout=_holdout_check(returns, params, settings),
+        walk_forward=walk,
+        purged_cv=_purged_cv_check(returns, settings),
+        pbo=_pbo_check(counted, settings, counts, scope),
+        deflated_sharpe=_dsr_check(
+            moments, daily_sharpe_variance, counts, rho, len(counted), scope, settings
         ),
-        sensitivity=_sensitivity_check(trials, annualize(ranking_daily_sharpe(x)), best, settings),
+        track_record=_track_record_check(moments, years, settings),
+        min_backtest_length=_min_backtest_check(counts.used, target, years),
+        # Returns from elsewhere may name no parameter, which says nothing against them.
+        sensitivity=_sensitivity_check(grid, annual_sharpe, best, settings)
+        if costs is not None or grid.varied
+        else None,
     )
-    selected = metrics_model(chosen)
-    bench_metrics = metrics_model(bench)
+    selected = metrics_model(chosen, settings.days_per_year)
     week_dates, selected_curve = weekly_curve(dates, chosen)
-    _, bench_curve = weekly_curve(dates, bench)
-    name = f"{benchmark} buy and hold"
+    bench_curve = None
+    if benchmark is not None:
+        held = benchmark.to_numpy(dtype=np.float64)
+        bench_curve = weekly_curve(dates, held)[1]
+    against = None if benchmark is None else _benchmark(benchmark, selected, p_values, settings)
     return rs.Report(
-        schema_version=rs.SCHEMA_VERSION,
+        schema_version=rs.SCHEMA_VERSION if costs is not None else rs.RETURNS_VERSION,
         strategy=rs.StrategyInfo(
-            name=strategy_name(trials.strategy),
-            fixed=dict(trials.grid.fixed),
-            grid={k: list(v) for k, v in trials.grid.axes},
+            name=name,
+            fixed=dict(grid.fixed),
+            grid={k: list(v) for k, v in grid.axes},
             n_trials=n_trials,
         ),
         sample=rs.Sample(start=dates[0].date(), end=dates[-1].date(), n_days=n_days, years=years),
-        costs=rs.CostInfo.model_validate(asdict(trials.costs)),
-        cash_rate=trials.cash_rate,
+        costs=None if costs is None else rs.CostInfo.model_validate(asdict(costs)),
+        cash_rate=cash_rate,
         selected=rs.Selected(trial=best, params=params[best], metrics=selected),
-        benchmark=rs.Benchmark(
-            name=name,
-            metrics=bench_metrics,
-            difference=rs.Difference(
-                sharpe=_diff(selected.sharpe, bench_metrics.sharpe),
-                cagr=_diff(selected.cagr, bench_metrics.cagr),
-                max_drawdown=_diff(selected.max_drawdown, bench_metrics.max_drawdown),
-                annual_volatility=_diff(
-                    selected.annual_volatility, bench_metrics.annual_volatility
-                ),
-            ),
-        ),
-        overall=_overall(checks, selected, bench_metrics, name),
+        benchmark=against,
+        overall=_overall(checks, selected, against),
         checks=checks,
         series=rs.Series(
             frequency="weekly",
@@ -333,9 +374,25 @@ def build_report(
     )
 
 
-def _holdout_check(trials: Trials, s: Settings) -> rs.HoldoutCheck:
-    h = holdout(trials.returns, s.holdout_fraction)
-    oos_years = int((trials.returns.index >= h.split).sum()) / ANNUALIZATION
+def _benchmark(
+    returns: pd.Series, selected: rs.Metrics, p_values: rs.PValues | None, s: Settings
+) -> rs.Benchmark:
+    m = metrics_model(returns.to_numpy(dtype=np.float64), s.days_per_year)
+    difference = rs.Difference(
+        sharpe=_diff(selected.sharpe, m.sharpe),
+        cagr=_diff(selected.cagr, m.cagr),
+        max_drawdown=_diff(selected.max_drawdown, m.max_drawdown),
+        annual_volatility=_diff(selected.annual_volatility, m.annual_volatility),
+    )
+    name = str(returns.name)
+    if p_values is None:
+        return rs.Benchmark(name=name, metrics=m, difference=difference)
+    return rs.TestedBenchmark(name=name, metrics=m, difference=difference, p_values=p_values)
+
+
+def _holdout_check(returns: pd.DataFrame, params: list[Params], s: Settings) -> rs.HoldoutCheck:
+    h = holdout(returns, s.holdout_fraction, s.days_per_year)
+    oos_years = int((returns.index >= h.split).sum()) / s.days_per_year
     retention = finite(h.retention)
     summary = (
         f"Picked on the first {s.holdout_fraction:.0%} of the history, the best setting's "
@@ -353,15 +410,15 @@ def _holdout_check(trials: Trials, s: Settings) -> rs.HoldoutCheck:
             retention=retention,
         ),
         details=rs.HoldoutDetails(
-            fraction=s.holdout_fraction, trial=h.trial, params=trials.params[h.trial]
+            fraction=s.holdout_fraction, trial=h.trial, params=params[h.trial]
         ),
     )
 
 
-def _walk_forward_check(trials: Trials, data: MarketData, s: Settings) -> rs.WalkForwardCheck:
-    wf = walk_forward(trials, data, s.is_days, s.oos_days, anchored=s.anchored)
+def walk_forward_check(wf: WalkForward, s: Settings, note: str = "") -> rs.WalkForwardCheck:
+    """The check of `wf`, with `note` after its summary."""
     efficiency = finite(wf.efficiency)
-    oos_sharpe = finite(sharpe(wf.returns))
+    oos_sharpe = finite(sharpe(wf.returns, days_per_year=s.days_per_year))
     window = "an expanding window" if s.anchored else f"the previous {s.is_days} days"
     if efficiency is None:
         kept = "the in-sample return was not positive, so efficiency is undefined"
@@ -374,7 +431,7 @@ def _walk_forward_check(trials: Trials, data: MarketData, s: Settings) -> rs.Wal
     return rs.WalkForwardCheck(
         title="Walk-forward analysis",
         verdict=retention_verdict(wf.oos_return, efficiency),
-        summary=summary,
+        summary=summary + note,
         metrics=rs.WalkForwardMetrics(
             n_windows=len(wf.windows),
             is_return=wf.is_return,
@@ -401,8 +458,8 @@ def _walk_forward_check(trials: Trials, data: MarketData, s: Settings) -> rs.Wal
     )
 
 
-def _purged_cv_check(trials: Trials, s: Settings) -> rs.PurgedCVCheck:
-    cv = purged_cv(trials.returns, s.folds, s.embargo)
+def _purged_cv_check(returns: pd.DataFrame, s: Settings) -> rs.PurgedCVCheck:
+    cv = purged_cv(returns, s.folds, s.embargo, s.days_per_year)
     retention = finite(cv.retention)
     summary = (
         f"Picking the best setting on {s.folds - 1} of {s.folds} folds, with overlapping and "
@@ -537,6 +594,7 @@ def _dsr_check(
     rho: float,
     days: int,
     scope: str,
+    s: Settings,
 ) -> rs.DeflatedSharpeCheck:
     n_eff = trials.used
     low, high = sorted((trials.by_correlation, trials.by_eigenvalue))
@@ -545,9 +603,9 @@ def _dsr_check(
             m.daily_sharpe, daily_sharpe_variance, n_eff, m.n, m.skewness, m.kurtosis
         )
     )
-    sr0 = annualize(expected_max_sharpe(n_eff, daily_sharpe_variance))
+    sr0 = annualize(expected_max_sharpe(n_eff, daily_sharpe_variance), s.days_per_year)
     # The same with the variance that settings of one true Sharpe ratio would show
-    luck = annualize(expected_max_sharpe(n_eff, (1 - rho) / days))
+    luck = annualize(expected_max_sharpe(n_eff, (1 - rho) / days), s.days_per_year)
     clear = sr0 > CLEAR_SPREAD * luck
     bar = (
         f"bar of {sr0:.2f}" if clear else f"{sr0:.2f} expected from the luckiest of them by chance"
@@ -569,7 +627,7 @@ def _dsr_check(
         summary=summary + scope,
         metrics=rs.DeflatedSharpeMetrics(
             dsr=dsr,
-            sharpe=finite(annualize(m.daily_sharpe)),
+            sharpe=finite(annualize(m.daily_sharpe, s.days_per_year)),
             expected_max_sharpe=sr0,
             n_trials=trials.n_trials,
             n_effective=n_eff,
@@ -583,14 +641,14 @@ def _dsr_check(
     )
 
 
-def _track_record_check(m: SharpeMoments, years: float, alpha: float) -> rs.TrackRecordCheck:
+def _track_record_check(m: SharpeMoments, years: float, s: Settings) -> rs.TrackRecordCheck:
     psr = finite(probabilistic_sharpe_ratio(m.daily_sharpe, 0.0, m.n, m.skewness, m.kurtosis))
-    trl = finite(min_track_record_length(m.daily_sharpe, 0.0, m.skewness, m.kurtosis, alpha))
-    trl_years = None if trl is None else trl / ANNUALIZATION
+    trl = finite(min_track_record_length(m.daily_sharpe, 0.0, m.skewness, m.kurtosis, s.alpha))
+    trl_years = None if trl is None else trl / s.days_per_year
     if trl_years is None:
         need = "its Sharpe ratio is not positive, so no amount of data would establish skill"
     else:
-        need = f"{trl_years:.1f} years would be enough for {1 - alpha:.0%} confidence"
+        need = f"{trl_years:.1f} years would be enough for {1 - s.alpha:.0%} confidence"
     summary = (
         f"Ignoring how many settings were tried, the chance that the selected setting's true "
         f"Sharpe ratio is above zero is {stated(psr, PROBABILITY_LINES)}; {need}."
@@ -601,10 +659,10 @@ def _track_record_check(m: SharpeMoments, years: float, alpha: float) -> rs.Trac
         summary=summary,
         metrics=rs.TrackRecordMetrics(
             psr=psr,
-            sharpe=finite(annualize(m.daily_sharpe)),
+            sharpe=finite(annualize(m.daily_sharpe, s.days_per_year)),
             min_track_record_years=trl_years,
             years=years,
-            alpha=alpha,
+            alpha=s.alpha,
         ),
     )
 
@@ -641,17 +699,10 @@ def _min_backtest_check(n_eff: float, target: float, years: float) -> rs.MinBack
 
 
 def _sensitivity_check(
-    trials: Trials, annual_sharpe: npt.NDArray[np.float64], best: int, s: Settings
+    grid: Grid, annual_sharpe: npt.NDArray[np.float64], best: int, s: Settings
 ) -> rs.SensitivityCheck:
-    grid = trials.grid
     result = sensitivity(annual_sharpe, grid, best, s.radius)
-    # ordered axes with more than one value, the only ones along which neighbours exist
-    varied = [
-        name
-        for name, ordered, size in zip(grid.names, grid.ordered, grid.shape, strict=True)
-        if ordered and size > 1
-    ]
-    axes = tuple(varied[:2])
+    axes = grid.varied[:2]
     retention = finite(result.retention)
     assessable = bool(result.neighbours)
     if not assessable:
@@ -685,19 +736,19 @@ def _sensitivity_check(
             radius=s.radius,
         ),
         details=rs.SensitivityDetails(
-            heatmap=_heatmap(annual_sharpe, trials, best, result.neighbours, axes) if axes else None
+            heatmap=_heatmap(annual_sharpe, grid, best, result.neighbours, axes) if axes else None
         ),
     )
 
 
 def _heatmap(
     annual_sharpe: npt.NDArray[np.float64],
-    trials: Trials,
+    grid: Grid,
     best: int,
     near: tuple[int, ...],
     axes: tuple[str, ...],
 ) -> rs.Heatmap:
-    hm = heatmap(annual_sharpe, trials.grid, best, axes)
+    hm = heatmap(annual_sharpe, grid, best, axes)
     cells = {int(t): rs.Cell(x=c, y=r) for (r, c), t in np.ndenumerate(hm.trials)}
     return rs.Heatmap(
         x=rs.Axis(name=axes[0], values=list(hm.axis_values[0])),
@@ -709,9 +760,13 @@ def _heatmap(
     )
 
 
-def overall_summary(checks: rs.Checks) -> tuple[rs.Verdict, str]:
-    """The overall verdict and the sentence naming the checks behind it."""
-    items: list[rs.Check] = [getattr(checks, field) for field in rs.Checks.model_fields]
+def overall_summary(
+    checks: rs.Checks,
+    p_values: str = "the p-values against buy and hold tell more (docs/GUIDE.md, The p-values)",
+) -> tuple[rs.Verdict, str]:
+    """The overall verdict and the sentence naming the checks behind it; `p_values` says
+    what tells more when PBO alone falls short."""
+    items: list[rs.Check] = [check for _, check in checks if check is not None]
     verdict = worst([c.verdict for c in items])
 
     def titled(v: rs.CheckVerdict) -> tuple[int, str]:
@@ -727,7 +782,7 @@ def overall_summary(checks: rs.Checks) -> tuple[rs.Verdict, str]:
     if pbo_alone:
         tell_more = (
             "over picking any of them. The settings may be equally good or equally lucky, and "
-            "the p-values against buy and hold tell more (docs/GUIDE.md, The p-values)."
+            f"{p_values}."
         )
         advice = f"picking the best setting may have added little {tell_more}"
         cause = f"picking the best setting added little or nothing {tell_more}"
@@ -750,12 +805,21 @@ def overall_summary(checks: rs.Checks) -> tuple[rs.Verdict, str]:
     return verdict, summary
 
 
-def _overall(checks: rs.Checks, selected: rs.Metrics, bench: rs.Metrics, name: str) -> rs.Overall:
-    verdict, summary = overall_summary(checks)
+def _overall(checks: rs.Checks, selected: rs.Metrics, benchmark: rs.Benchmark | None) -> rs.Overall:
+    if benchmark is None:
+        more = "p-values against a benchmark would tell more"
+        verdict, summary = overall_summary(checks, more)
+        return rs.Overall(verdict=verdict, summary=summary, benchmark_summary=None)
+    if isinstance(benchmark, rs.TestedBenchmark):
+        more = f"the p-values against {benchmark.name} tell more"
+        verdict, summary = overall_summary(checks, more)
+    else:
+        verdict, summary = overall_summary(checks)
+    bench = benchmark.metrics
     benchmark_summary = (
         "The checks ask whether the result could come from the search alone, not whether it "
         f"beats the market: over the same dates the selected setting's Sharpe ratio was "
-        f"{_fmt(selected.sharpe)} against {_fmt(bench.sharpe)} for {name}, and its annual "
-        f"return {_fmt(selected.cagr, '.1%')} against {_fmt(bench.cagr, '.1%')}."
+        f"{_fmt(selected.sharpe)} against {_fmt(bench.sharpe)} for {benchmark.name}, and its "
+        f"annual return {_fmt(selected.cagr, '.1%')} against {_fmt(bench.cagr, '.1%')}."
     )
     return rs.Overall(verdict=verdict, summary=summary, benchmark_summary=benchmark_summary)

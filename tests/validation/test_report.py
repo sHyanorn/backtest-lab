@@ -170,6 +170,45 @@ def test_report_is_deterministic_and_round_trips() -> None:
     assert "NaN" not in text and "Infinity" not in text
 
 
+def test_days_per_year_change_no_verdict() -> None:
+    trials, data, report = _ma_case()
+    daily = build_report(trials, data, "SPY", replace(SETTINGS, days_per_year=365))
+    ours, theirs = report.checks.model_dump(), daily.checks.model_dump()
+    assert {k: c["verdict"] for k, c in ours.items()} == {
+        k: c["verdict"] for k, c in theirs.items()
+    }
+
+    root = math.sqrt(365 / 252)
+    scales = {  # every yearly figure, and what 365 days a year make of it
+        "holdout": {"is_sharpe": root, "oos_sharpe": root},
+        "walk_forward": {"is_return": root**2, "oos_return": root**2, "oos_sharpe": root},
+        "purged_cv": {"cv_sharpe": root, "train_sharpe": root},
+        "pbo": {},
+        "deflated_sharpe": {"sharpe": root, "expected_max_sharpe": root},
+        "track_record": {"sharpe": root, "min_track_record_years": root**-2, "years": root**-2},
+        "min_backtest_length": {
+            "min_backtest_years": root**-2,
+            "upper_bound_years": root**-2,
+            "years": root**-2,
+            "target_sharpe": root,
+        },
+        "sensitivity": {"best_sharpe": root, "neighbour_mean": root, "neighbour_std": root},
+    }
+    for check, scale in scales.items():
+        expected = {
+            k: v * scale.get(k, 1.0) if isinstance(v, float) else v
+            for k, v in ours[check]["metrics"].items()
+        }
+        assert theirs[check]["metrics"] == pytest.approx(expected), check
+    window = theirs["walk_forward"]["details"]["windows"][0]
+    assert window["is_sharpe"] == pytest.approx(
+        root * ours["walk_forward"]["details"]["windows"][0]["is_sharpe"]
+    )
+    x = trials.returns.to_numpy()[:, report.selected.trial]
+    assert daily.selected.metrics.model_dump() == pytest.approx(summarize(x, 365))
+    assert daily.sample.years == len(x) / 365
+
+
 def test_report_contents() -> None:
     trials, data, report = _ma_case()
     x = trials.returns.to_numpy()
@@ -181,6 +220,7 @@ def test_report_contents() -> None:
     assert report.selected.metrics.sharpe == pytest.approx(summarize(x[:, best])["sharpe"])
 
     bench = buy_and_hold("SPY", data, trials.costs).loc[trials.returns.index].to_numpy()
+    assert report.benchmark is not None
     assert report.benchmark.metrics.cagr == pytest.approx(summarize(bench)["cagr"])
     assert report.benchmark.difference.sharpe == pytest.approx(
         summarize(x[:, best])["sharpe"] - summarize(bench)["sharpe"]
@@ -192,6 +232,7 @@ def test_report_contents() -> None:
 
     assert sum(report.checks.pbo.details.logits.counts) == report.checks.pbo.metrics.n_combinations
 
+    assert report.checks.sensitivity is not None
     heat = report.checks.sensitivity.details.heatmap
     assert heat is not None and (heat.x.name, heat.y and heat.y.name) == ("fast", "slow")
     assert heat.trials[heat.best.y][heat.best.x] == best
@@ -269,12 +310,14 @@ def test_a_report_refuses_data_with_another_cash_rate() -> None:
 def test_reports_record_the_borrow_rate_and_older_ones_read_as_zero() -> None:
     _, _, report = _ma_case()
     assert report.schema_version == "1.3"
-    assert report.costs.borrow_bps == 25.0
+    assert report.costs is not None and report.costs.borrow_bps == 25.0
     old = report.model_dump(mode="json") | {"schema_version": "1.2"}
     del old["costs"]["borrow_bps"]
-    assert Report.model_validate(old).costs.borrow_bps == 0.0
+    costs = Report.model_validate(old).costs
+    assert costs is not None and costs.borrow_bps == 0.0
     for path in DEMO.glob("*.json"):
-        assert Report.model_validate_json(path.read_text(encoding="utf-8")).costs.borrow_bps == 0
+        costs = Report.model_validate_json(path.read_text(encoding="utf-8")).costs
+        assert costs is not None and costs.borrow_bps == 0
 
 
 def test_reports_written_before_the_cash_rate_read_as_zero() -> None:
@@ -337,6 +380,7 @@ def test_statistics_receive_the_documented_inputs() -> None:
     assert btl.target_sharpe == target
     assert btl.min_backtest_years == min_backtest_length(n_eff, target)
 
+    assert report.checks.sensitivity is not None
     assert report.checks.sensitivity.metrics.best_sharpe == np.sqrt(ANNUALIZATION) * sr.max()
 
 
@@ -344,6 +388,7 @@ def test_weekly_series() -> None:
     trials, _, report = _ma_case()
     series = report.series
     best = trials.returns[report.selected.trial].to_numpy()
+    assert series.benchmark is not None
     assert len(series.dates) == len(series.selected.equity) == len(series.benchmark.drawdown)
     assert all(a < b for a, b in zip(series.dates, series.dates[1:], strict=False))
     assert series.dates[-1] == trials.returns.index[-1].date()
@@ -516,7 +561,7 @@ def _dsr_summary(x: npt.NDArray[np.float64]) -> str:
     n = x.shape[1]
     estimates = effective_trials(rho, n), effective_trials(squared, n)
     counts = report_module._TrialCounts(n, *estimates, fewest=min(estimates))
-    return report_module._dsr_check(m, variance, counts, rho, len(x), "").summary
+    return report_module._dsr_check(m, variance, counts, rho, len(x), "", SETTINGS).summary
 
 
 def test_the_dsr_summary_calls_the_bar_luck_only_while_the_spread_is_that_of_luck() -> None:
@@ -544,6 +589,7 @@ def test_sensitivity_without_neighbours_cannot_be_assessed() -> None:
     grid = Grid.of({"fast": [10], "slow": [40], "allow_short": [False, True]}, {"ticker": "SPY"})
     trials = run_grid("ma_crossover", grid, data, processes=1)
     check = build_report(trials, data, "SPY", SETTINGS).checks.sensitivity
+    assert check is not None
     assert check.verdict == "yellow"
     assert check.metrics.n_neighbours == 0 and check.metrics.retention is None
     assert check.details.heatmap is None
@@ -634,6 +680,7 @@ def test_benchmark_takes_no_part_in_the_verdicts() -> None:
     trials = run_grid("ma_crossover", grid, data, processes=1)
     spy = build_report(trials, data, "SPY", SETTINGS)
     ief = build_report(trials, data, "IEF", SETTINGS)
+    assert spy.benchmark is not None and ief.benchmark is not None
     assert spy.benchmark.metrics != ief.benchmark.metrics
     assert spy.checks == ief.checks
     assert spy.overall.verdict == ief.overall.verdict
@@ -840,6 +887,7 @@ def test_negative_retention_states_both_sharpe_ratios(monkeypatch: pytest.Monkey
     monkeypatch.setattr(report_module, "sensitivity", patch)
     trials, data = _judged_case()
     check = build_report(trials, data, "SPY", SETTINGS).checks.sensitivity
+    assert check is not None
     best = check.metrics.best_sharpe
     assert check.metrics.retention is not None and check.metrics.retention < 0
     assert check.summary == (

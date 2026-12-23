@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type SchemaVersion = '1.0' | '1.1' | '1.2' | '1.3'
+export type SchemaVersion = '1.0' | '1.1' | '1.2' | '1.3' | '1.4'
 export type Name = string
 export type Param = boolean | number | string
 export type NTrials = number
@@ -20,7 +20,7 @@ export type BorrowBps =
   | {
       [k: string]: number
     }
-export type CashRate = number | string
+export type CashRate = number | string | null
 export type Trial = number
 export type Cagr = number | null
 export type AnnualVolatility = number | null
@@ -28,14 +28,18 @@ export type Sharpe = number | null
 export type Sortino = number | null
 export type MaxDrawdown = number | null
 export type Calmar = number | null
+export type Benchmark = TestedBenchmark | Benchmark1 | null
 export type Name1 = string
 export type Sharpe1 = number | null
 export type Cagr1 = number | null
 export type MaxDrawdown1 = number | null
 export type AnnualVolatility1 = number | null
+export type SharpeDifference = number
+export type MeanDifference = number
+export type Name2 = string
 export type Verdict = 'green' | 'yellow' | 'red'
 export type Summary = string
-export type BenchmarkSummary = string
+export type BenchmarkSummary = string | null
 export type Title = string
 export type CheckVerdict = Verdict | 'not_assessable'
 export type Summary1 = string
@@ -120,7 +124,7 @@ export type NeighbourStd = number | null
 export type Retention2 = number | null
 export type NNeighbours = number
 export type Radius = number
-export type Name2 = string
+export type Name3 = string
 export type Values = Param[]
 export type Sharpe4 = number[][]
 export type Trials = number[][]
@@ -136,7 +140,7 @@ export interface Report {
   schema_version: SchemaVersion
   strategy: StrategyInfo
   sample: Sample
-  costs: CostInfo
+  costs: CostInfo | null
   cash_rate?: CashRate
   selected: Selected
   benchmark: Benchmark
@@ -190,12 +194,13 @@ export interface Metrics {
   calmar: Calmar
 }
 /**
- * Buy and hold over the same dates; a reference that takes no part in any verdict.
+ * The benchmark of a report from returns alone, tested against every setting (1.4).
  */
-export interface Benchmark {
+export interface TestedBenchmark {
   name: Name1
   metrics: Metrics
   difference: Difference
+  p_values: PValues
 }
 /**
  * Selected trial minus benchmark.
@@ -205,6 +210,22 @@ export interface Difference {
   cagr: Cagr1
   max_drawdown: MaxDrawdown1
   annual_volatility: AnnualVolatility1
+}
+/**
+ * Hansen's consistent SPA p-values of every setting against the benchmark (METHODS.md
+ * Section 8).
+ */
+export interface PValues {
+  sharpe_difference: SharpeDifference
+  mean_difference: MeanDifference
+}
+/**
+ * Buy and hold over the same dates; a reference that takes no part in any verdict.
+ */
+export interface Benchmark1 {
+  name: Name2
+  metrics: Metrics
+  difference: Difference
 }
 export interface Overall {
   verdict: Verdict
@@ -219,7 +240,7 @@ export interface Checks {
   deflated_sharpe: DeflatedSharpeCheck
   track_record: TrackRecordCheck
   min_backtest_length: MinBacktestCheck
-  sensitivity: SensitivityCheck
+  sensitivity: SensitivityCheck | null
 }
 export interface HoldoutCheck {
   title: Title
@@ -391,7 +412,7 @@ export interface Heatmap {
   neighbours: Neighbours
 }
 export interface Axis {
-  name: Name2
+  name: Name3
   values: Values
 }
 export interface Cell {
@@ -402,7 +423,7 @@ export interface Series {
   frequency: Frequency
   dates: Dates
   selected: Curve
-  benchmark: Curve
+  benchmark: Curve | null
 }
 export interface Curve {
   equity: Equity

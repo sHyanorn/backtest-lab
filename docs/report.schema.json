@@ -100,7 +100,14 @@
           "$ref": "#/$defs/MinBacktestCheck"
         },
         "sensitivity": {
-          "$ref": "#/$defs/SensitivityCheck"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SensitivityCheck"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -734,8 +741,15 @@
           "type": "string"
         },
         "benchmark_summary": {
-          "title": "Benchmark Summary",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Benchmark Summary"
         }
       },
       "required": [
@@ -829,6 +843,26 @@
         "prob_oos_loss"
       ],
       "title": "PBOMetrics",
+      "type": "object"
+    },
+    "PValues": {
+      "additionalProperties": false,
+      "description": "Hansen's consistent SPA p-values of every setting against the benchmark (METHODS.md\nSection 8).",
+      "properties": {
+        "sharpe_difference": {
+          "title": "Sharpe Difference",
+          "type": "number"
+        },
+        "mean_difference": {
+          "title": "Mean Difference",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sharpe_difference",
+        "mean_difference"
+      ],
+      "title": "PValues",
       "type": "object"
     },
     "Param": {
@@ -1180,7 +1214,14 @@
           "$ref": "#/$defs/Curve"
         },
         "benchmark": {
-          "$ref": "#/$defs/Curve"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Curve"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1228,6 +1269,33 @@
         "n_trials"
       ],
       "title": "StrategyInfo",
+      "type": "object"
+    },
+    "TestedBenchmark": {
+      "additionalProperties": false,
+      "description": "The benchmark of a report from returns alone, tested against every setting (1.4).",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "metrics": {
+          "$ref": "#/$defs/Metrics"
+        },
+        "difference": {
+          "$ref": "#/$defs/Difference"
+        },
+        "p_values": {
+          "$ref": "#/$defs/PValues"
+        }
+      },
+      "required": [
+        "name",
+        "metrics",
+        "difference",
+        "p_values"
+      ],
+      "title": "TestedBenchmark",
       "type": "object"
     },
     "TrackRecordCheck": {
@@ -1495,7 +1563,8 @@
         "1.0",
         "1.1",
         "1.2",
-        "1.3"
+        "1.3",
+        "1.4"
       ],
       "title": "Schema Version",
       "type": "string"
@@ -1507,7 +1576,14 @@
       "$ref": "#/$defs/Sample"
     },
     "costs": {
-      "$ref": "#/$defs/CostInfo"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CostInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "cash_rate": {
       "anyOf": [
@@ -1516,6 +1592,9 @@
         },
         {
           "type": "string"
+        },
+        {
+          "type": "null"
         }
       ],
       "default": 0.0,
@@ -1525,7 +1604,18 @@
       "$ref": "#/$defs/Selected"
     },
     "benchmark": {
-      "$ref": "#/$defs/Benchmark"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TestedBenchmark"
+        },
+        {
+          "$ref": "#/$defs/Benchmark"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Benchmark"
     },
     "overall": {
       "$ref": "#/$defs/Overall"

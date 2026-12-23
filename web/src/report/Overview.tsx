@@ -9,7 +9,7 @@ import {
   settingText,
   signed,
 } from '../format.ts'
-import type { Report } from '../report.gen.ts'
+import type { Report } from '../data.ts'
 import { checkViews, VERDICT_LABEL } from './checks.ts'
 import { Verdict, VerdictIcon } from './Verdict.tsx'
 

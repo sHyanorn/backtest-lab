@@ -1,5 +1,5 @@
 import { InfoTip } from '../InfoTip.tsx'
-import type { Report } from '../report.gen.ts'
+import type { Report } from '../data.ts'
 import { DetailsButton } from './CheckDetails.tsx'
 import { checkViews, HAS_DETAILS } from './checks.ts'
 import { Verdict } from './Verdict.tsx'
