@@ -210,6 +210,18 @@ def test_the_benchmark_is_no_setting_and_gives_the_p_values() -> None:
     assert "for b, and its annual return" in report.overall.benchmark_summary
 
 
+@pytest.mark.parametrize("name", ["SPY", "buy_and_hold", "Buy & Hold", "S&P 500", "^GSPC", "hold"])
+def test_a_setting_with_the_name_of_a_benchmark_is_noted(name: str) -> None:
+    frame = _returns().set_axis(["hold=5", "spy fast", name], axis=1)
+    with pytest.warns(UserWarning) as notes:
+        report_returns(frame)
+    (note,) = notes
+    assert str(note.message).startswith(f"column {name!r} is read as a setting of the strategy;")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        report_returns(frame, name)
+
+
 def test_without_a_benchmark_there_is_no_comparison() -> None:
     report = report_returns(_returns())
     assert report.benchmark is None and report.series.benchmark is None

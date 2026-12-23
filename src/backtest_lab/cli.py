@@ -63,8 +63,8 @@ def _text(report: "Report", source: str, notes: Sequence[str]) -> str:
         )
     else:
         lines.append(
-            "For p-values against a benchmark, add a column of its returns and name it with "
-            "--benchmark"
+            f"All {report.strategy.n_trials} columns are read as settings of the strategy, none as "
+            "a benchmark. For p-values against one, name its column with --benchmark"
         )
     return "\n".join(
         textwrap.fill(

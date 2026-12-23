@@ -572,3 +572,8 @@
 - The note now comes when any 365 days hold over 10% fewer rows than the days a year, or the whole file over 10% more, and it names both causes: a day without a position is a row of 0, and `--days-per-year` is for a market open on other days. It replaces the 15% on the average of D075
 - The line is set on the daily rows of 42 indices, funds, stocks and coins from Yahoo. The fewest rows in a year were 246 in the United States, 238 in Tokyo and Seoul, 235 in Mumbai and 230 in Shanghai, against a line of 227. Of 3,255 histories of 1,512 days 63 get the note, each with days that are missing: 41 of the Tel Aviv index, where Yahoo lacks some from 2017 on, and 22 with 1968, when New York closed on Wednesdays
 - Of the files of D077 without their flat days, 1,230 of 1,232 that lost over 5% of their rows get it, where 592 did. One missing year of SPY's 33 always gets it, and one missing month does not
+
+## D079 The output says that no column is a benchmark
+- Date: 2026-12-23
+- Without `--benchmark`, a column of buy and hold was read as a setting without a word: it could be the best setting, and it moved one check from fail to borderline in one file. The columns cannot tell what they are, so the option stays the only way to name a benchmark
+- Without the option the output now says that all columns are read as settings and none as a benchmark. A setting's column whose whole name is one for a benchmark, such as `hold`, `Buy & Hold`, `SPY` or `^GSPC`, gets a note that names it and the option, also beside a benchmark that was named. The names are a list of 27 for buy and hold and for common index funds and indices of stocks
