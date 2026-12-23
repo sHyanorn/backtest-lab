@@ -18,7 +18,7 @@ Each method lists the problem it solves, the formula, the intuition, references,
 ## Conventions
 
 - $r_t$, $t = 1, \dots, T$: daily simple returns of a strategy, **net of transaction costs, slippage and the borrow fee of shorts**. Every metric and test below is computed on net returns.
-- $A = 252$: trading days per year, used for all annualization.
+- $A = 252$: trading days per year, used for all annualization. A report on returns from elsewhere can count another number (D075); no verdict depends on it, since $A$ cancels in every ratio and comparison a verdict takes.
 - $\widehat{SR}$ without a subscript is the **non-annualized** (daily) Sharpe ratio $\bar r / s$, with $s$ the sample standard deviation (`ddof=1`). $\widehat{SR}_{\text{ann}} = \sqrt{A}\,\widehat{SR}$. PSR, MinTRL and DSR take the non-annualized value; MinBTL takes the annualized value.
 - $\hat\gamma_3$: sample skewness; $\hat\gamma_4$: sample **raw** kurtosis (3 for a normal distribution, not excess kurtosis). Both are the population-moment estimators, i.e. `scipy.stats.skew(x)` and `scipy.stats.kurtosis(x, fisher=False)`.
 - $Z$ is the standard normal CDF and $Z^{-1}$ its inverse; $\gamma \approx 0.5772156649$ is the Euler–Mascheroni constant.
@@ -116,6 +116,8 @@ with $s_k = e_k - L_{IS}$ for a rolling window and $s_k = 0$ for an anchored win
 1. On $IS_k$, select $\theta_k^* = \arg\max_\theta \widehat{SR}_{IS_k}(\theta)$ (ties: first in grid order). IS returns are the rows $IS_k$ of $X$, i.e. slices of each trial's full-sample backtest, so indicators are warmed up and no entry cost is charged at $s_k$.
 2. Build one position series by taking the positions of $\theta_k^*$ on $OOS_k$ for every $k$, and run it through the engine once. Indicators may use any prices before the OOS window (they are in the past), and parameter switches at window boundaries pay trading costs. A window that starts while $\theta_k^*$ holds shares between two rebalances (D066) takes over the positions $\theta_k^*$ has in its own backtest at the close before it, with their entry prices and the tickers a stop-loss or take-profit keeps flat, unless $\theta_{k-1}^* = \theta_k^*$, when it holds on.
 3. Compute Section 1 metrics on the resulting OOS return series.
+
+From returns alone (D075), step 2 takes the rows $OOS_k$ of column $\theta_k^*$ for every $k$ and joins them. The cost of trading from $\theta_{k-1}^*$ to $\theta_k^*$ is then missing, since the returns do not show the positions. On the three registered searches it moves the annualized OOS return by 0.01 to 0.21 points.
 
 Walk-forward efficiency compares annualized rates of return, after Pardo (2008). Both sides use the arithmetic rate $A\,\bar r$, so compounding does not bias the ratio:
 
@@ -414,6 +416,7 @@ $s$ uses the population form because the neighbourhood is the whole set of inter
 - This is a descriptive diagnostic with no sampling distribution; it complements PBO and DSR and does not replace them.
 - Grid spacing matters: a neighbourhood on a very coarse grid is not local, and on a very fine grid it is trivially smooth. The registered grids fix their spacing (D021); in a custom sweep the spacing is whatever values the caller lists, and the sensitivity result depends on it.
 - Categorical parameters have no neighbours: they stay fixed at their values in $\mathbf i^*$ and the neighbourhood moves only along ordered parameters.
+- From returns alone (D075), the grid is read from column names like `fast=10,slow=200`. The check is left out, and the verdict is that of the other seven, unless they fill a grid with a numeric parameter of more than one value.
 
 **References.** No single source defines this statistic; it is a project convention. Pardo (2008) discusses the related idea of preferring robust parameter regions over isolated optima.
 

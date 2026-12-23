@@ -41,6 +41,7 @@ Three searches on SPY from 1993 to 2026, fixed in advance (D021): a moving-avera
 - Parameter search: grid search, recording every trial result (a prerequisite for multiple testing corrections)
 - Anti-overfitting tests (see Section 5)
 - One-page "credibility report": the result of each test, a red/yellow/green verdict, and a plain-language explanation
+- The same report from the daily returns of any backtester, as a command and as a function (D075)
 - React dashboard: choose a strategy and parameter ranges, view the equity curve and drawdown, parameter sensitivity heatmap, credibility report
 
 ### Optional
@@ -113,5 +114,5 @@ Parameter searches run in parallel across multiple processes; job state is kept 
 - Public dashboard on GitHub Pages
 - Demo notebook: tells the story from Section 3
 - `docs/METHODS.md` methods documentation
-- English README: one-line summary, how to test a strategy, table of the checks, results, dashboard screenshot
-- `docs/GUIDE.md`: the reference for testing a strategy of your own
+- English README: one-line summary, how to test returns and a strategy, table of the checks, results, dashboard screenshot
+- `docs/GUIDE.md`: the reference for testing a strategy of your own or the returns of another backtester

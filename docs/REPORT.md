@@ -1,10 +1,23 @@
 # Credibility Report
 
-The credibility report is one JSON document per parameter search. It runs every check in `METHODS.md` on the stored trials, gives each a verdict and a one-sentence plain-language summary, and compares the selected trial with buy and hold. The API returns it and the dashboard renders it.
+The credibility report is one JSON document per parameter search. It runs every check in `METHODS.md` on the trials, gives each a verdict and a one-sentence plain-language summary, and compares the selected trial with buy and hold. The API returns it and the dashboard renders it. `backtest-lab report` makes one from the returns of any backtester (D075).
 
 - Models: `src/backtest_lab/validation/report_schema.py` (pydantic)
 - JSON Schema: [`report.schema.json`](report.schema.json), generated from the models; a test fails if the two differ. Regenerate with `uv run python -m backtest_lab.validation.report_schema > docs/report.schema.json`
 - Builder: `backtest_lab.validation.report.build_report(trials, data, benchmark, settings, others)`. `data` must have the cash rate the trials were run with (D052). `others` holds the other sweeps on the same data, which the API passes; without it, a report counts the other sweeps in the ledger `run_grid` recorded the trials in, if any (METHODS.md Section 5, D048, D055). It raises when the trials, with those of the other sweeps, share fewer days than `Settings.min_days`, 1,512 with the defaults (one walk-forward window)
+- Builder from returns: `backtest_lab.validation.returns.report_returns(returns, benchmark, percent, equity, days_per_year)`. Both builders end in `assemble`, which runs the checks
+
+## From returns alone
+
+A report from returns has `schema_version` `"1.4"`. What the returns cannot tell is `null`:
+
+| Field | When |
+|---|---|
+| `costs`, `cash_rate` | Always: the returns are taken as net of costs |
+| `checks.sensitivity` | The column names give no grid with a numeric parameter that varies (METHODS.md Section 7). `overall` then judges seven checks |
+| `benchmark`, `series.benchmark`, `overall.benchmark_summary` | No benchmark was named |
+
+`benchmark` has one field more, `p_values`: Hansen's consistent SPA p-value of all settings against the benchmark in Sharpe ratio (`sharpe_difference`) and in mean return (`mean_difference`), with a mean block of 10 days, 10,000 resamples and seed 0 (METHODS.md Section 8). `strategy.name` is `"returns"`, and columns that name no parameters are one axis, `setting`. The `walk_forward` summary says that the cost of switching settings is not charged. The dashboard does not show these reports.
 
 ## Conventions
 
@@ -19,9 +32,9 @@ The credibility report is one JSON document per parameter search. It runs every 
 
 | Field | Content |
 |---|---|
-| `schema_version` | `"1.3"`. The registered demo reports are `"1.0"` (D032): one estimate of the independent trials, no `not_assessable` verdict (D041). Reports before 1.2 have no `cash_rate` and read as 0 (D052), and reports before 1.3 no `costs.borrow_bps`, which reads as 0 (D056) |
+| `schema_version` | `"1.3"`, or `"1.4"` from returns alone. The registered demo reports are `"1.0"` (D032): one estimate of the independent trials, no `not_assessable` verdict (D041). Reports before 1.2 have no `cash_rate` and read as 0 (D052), and reports before 1.3 no `costs.borrow_bps`, which reads as 0 (D056) |
 | `strategy` | Registry name or class name, fixed parameters, grid axes and their values, number of trials |
-| `sample` | First and last date of the aligned trial returns, number of days, years ($T / 252$) |
+| `sample` | First and last date of the aligned trial returns, number of days, years ($T / 252$, or the days a year given for returns) |
 | `costs` | Fees and slippage in basis points per side (D014), and `borrow_bps`, the yearly fee on the value of shorts: one rate or a rate per ticker (D056) |
 | `cash_rate` | What capital outside positions earned each night, in the trials, the benchmark and walk-forward analysis alike: a daily rate, 0 for nothing, or the id of the series of daily rates, `"DGS3MO"` for the 3-month Treasury rate (D051, D052) |
 | `selected` | Trial with the highest Sharpe over the whole sample, its parameters and its Section 1 metrics |

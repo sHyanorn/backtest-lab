@@ -41,10 +41,7 @@ def test_report_prints_every_part_and_writes_the_whole(
     report = report_returns(read_returns(returns), "SPY")
     assert Report.model_validate_json(file.read_text(encoding="utf-8")) == report
 
-    assert lines[0] == (
-        "returns.csv: 4 settings on the 1,600 days from 2015-01-01 to 2021-02-17 that all "
-        "columns share"
-    )
+    assert lines[0] == "returns.csv: 4 settings on 1,600 shared days, 2015-01-01 to 2021-02-17"
     words = {"green": "pass", "yellow": "borderline", "red": "fail"}
     assert f"Verdict: {words[report.overall.verdict]}. {report.overall.summary}" in lines
     words["not_assessable"] = "not assessable"

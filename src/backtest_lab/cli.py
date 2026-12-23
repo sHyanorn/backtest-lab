@@ -26,8 +26,8 @@ def _text(report: "Report", source: str, notes: Sequence[str]) -> str:
     sample, best, held = report.sample, report.selected, report.benchmark
     checks = [check for _, check in report.checks if check is not None]
     lines = [
-        f"{source}: {report.strategy.n_trials} settings on the {sample.n_days:,} days from "
-        f"{sample.start} to {sample.end} that all columns share",
+        f"{source}: {report.strategy.n_trials} settings on {sample.n_days:,} shared days, "
+        f"{sample.start} to {sample.end}",
         *notes,
         "",
         f"Verdict: {VERDICTS[report.overall.verdict]}. {report.overall.summary}",

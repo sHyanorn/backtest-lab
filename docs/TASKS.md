@@ -55,3 +55,10 @@
 - [x] Registered study runner
 - [x] Run the registered tests and commit the results
 - [x] Report them in README and DEMO.md
+
+## M8 Reports on the returns of any backtester
+- [x] One function builds every report, from the engine or from returns (D075)
+- [x] Read, check and refuse returns, percent and equity curves (D076)
+- [x] The command `backtest-lab report`
+- [x] Try it on searches of vectorbt, backtrader and backtesting.py
+- [x] Guide and README

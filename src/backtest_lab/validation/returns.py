@@ -24,7 +24,7 @@ from backtest_lab.validation.snooping import Criterion, compare
 from backtest_lab.validation.walk_forward import walk_forward_returns
 
 # What tells returns from an equity curve, percent and fractions apart, measured on 23
-# instruments and 4,540 histories of 1,512 days (D076): the correlation of a value with the
+# instruments and about 4,900 histories of 1,512 days (D076): the correlation of a value with the
 # one before is 0.52 at most for returns and 0.87 at least for curves, and a day's mean move
 # is 0.057 at most in fractions.
 CURVE_CORRELATION = 0.7
