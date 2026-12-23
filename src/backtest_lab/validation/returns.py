@@ -76,6 +76,8 @@ def read_returns(path: Path) -> pd.DataFrame:
     if not rows:
         refuse("row 1", "a header, got an empty file")
     header = rows[0]
+    if any(mark in header[0] for mark in ";\t"):
+        refuse("row 1", f"commas between the fields, got {header[0][:40]!r}")
     dates, values = [], []
     for number, row in enumerate(rows[1:], start=2):
         if not row:
@@ -164,6 +166,8 @@ def daily_returns(
     if not isinstance(values.index, pd.DatetimeIndex):
         raise ValueError("expected dates as the index of the DataFrame")
     dates = values.index.tz_localize(None).normalize()
+    if dates.hasnans:
+        raise ValueError(f"row {int(dates.isna().argmax()) + 1} has no date")
     back = np.flatnonzero(~(dates[1:] > dates[:-1]))
     if len(back):
         day, before = dates[back[0] + 1], dates[back[0]]

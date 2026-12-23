@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from backtest_lab.cli import main
+from backtest_lab.validation import report_schema as rs
 from backtest_lab.validation.report_schema import Report
 from backtest_lab.validation.returns import read_returns, report_returns
 
@@ -55,7 +56,36 @@ def test_report_prints_every_part_and_writes_the_whole(
     assert f"{ours.sharpe:.2f} {theirs.sharpe:.2f}" in " ".join(out.split())
     assert f"{ours.cagr:.1%} {theirs.cagr:.1%}" in " ".join(out.split())
     assert f"{ours.annual_volatility:.1%} {theirs.annual_volatility:.1%}" in " ".join(out.split())
-    assert lines[-1].startswith("p-values of all settings against SPY: 0.")
+    assert isinstance(report.benchmark, rs.TestedBenchmark)
+    sharpe, mean = (
+        report.benchmark.p_values.sharpe_difference,
+        report.benchmark.p_values.mean_difference,
+    )
+    assert f"{sharpe:.3f}" != f"{mean:.3f}"  # an exchange of the two would show
+    assert lines[-1] == (
+        f"p-values of all settings against SPY: {sharpe:.3f} in Sharpe ratio, {mean:.3f} in mean "
+        "return; 0.05 or less is evidence that some setting beats it"
+    )
+
+
+def test_a_p_value_is_never_printed_as_zero(
+    returns: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    frame = pd.read_csv(returns, index_col="date")
+    frame.iloc[:, 0] += 0.004
+    frame.to_csv(returns)
+    assert main(["report", str(returns), "--benchmark", "SPY"]) == 0
+    line = _lines(capsys.readouterr().out)[-1]
+    assert "SPY: below 0.001 in Sharpe ratio, below 0.001 in mean return" in line
+
+
+def test_two_estimates_of_independent_settings_are_explained(
+    returns: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["report", str(returns), "--benchmark", "SPY"]) == 0
+    text = " ".join(capsys.readouterr().out.split())
+    assert "of the 4 settings tried are independent" in text
+    assert "Independent settings are estimated in two ways" in text
 
 
 def test_report_says_what_it_leaves_out_and_how_to_get_it(

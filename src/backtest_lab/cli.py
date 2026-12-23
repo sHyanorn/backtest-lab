@@ -21,6 +21,7 @@ VERDICTS = {
 
 
 def _text(report: "Report", source: str, notes: Sequence[str]) -> str:
+    from backtest_lab.validation.report import stated
     from backtest_lab.validation.report_schema import TestedBenchmark
 
     sample, best, held = report.sample, report.selected, report.benchmark
@@ -34,6 +35,11 @@ def _text(report: "Report", source: str, notes: Sequence[str]) -> str:
         "",
         *(f"{check.title}: {VERDICTS[check.verdict]}. {check.summary}" for check in checks),
     ]
+    if any(check.verdict == "not_assessable" for check in checks):
+        lines.append(
+            "Independent settings are estimated in two ways: the checks that need 10 of them use "
+            "the smaller estimate, the minimum backtest length the larger."
+        )
     if report.checks.sensitivity is None:
         lines.append(
             "Parameter sensitivity: left out. It needs a column named like fast=10,slow=200 for "
@@ -55,11 +61,11 @@ def _text(report: "Report", source: str, notes: Sequence[str]) -> str:
         shown = ["undefined" if v is None else format(v, spec) for v in values]
         lines.append(f"{figure:<17}" + "".join(f"  {text:>12}" for text in shown))
     if isinstance(held, TestedBenchmark):
-        p = held.p_values
+        both = held.p_values.sharpe_difference, held.p_values.mean_difference
+        sharpe, mean = ("below 0.001" if p < 0.001 else stated(p, (0.05,), ".3f") for p in both)
         lines.append(
-            f"p-values of all settings against {held.name}: {p.sharpe_difference:.3f} in Sharpe "
-            f"ratio, {p.mean_difference:.3f} in mean return; 0.05 or less is evidence that some "
-            "setting beats it"
+            f"p-values of all settings against {held.name}: {sharpe} in Sharpe ratio, {mean} in "
+            "mean return; 0.05 or less is evidence that some setting beats it"
         )
     else:
         lines.append(

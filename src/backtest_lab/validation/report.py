@@ -394,10 +394,12 @@ def _holdout_check(returns: pd.DataFrame, params: list[Params], s: Settings) -> 
     h = holdout(returns, s.holdout_fraction, s.days_per_year)
     oos_years = int((returns.index >= h.split).sum()) / s.days_per_year
     retention = finite(h.retention)
+    kept = f"'s Sharpe ratio went from {_sharpe(h.is_sharpe)} to {_sharpe(h.oos_sharpe)}"
+    if finite(h.is_sharpe) is None:
+        kept = " had the same return on every day of it, so it has no Sharpe ratio to keep"
     summary = (
-        f"Picked on the first {s.holdout_fraction:.0%} of the history, the best setting's "
-        f"Sharpe ratio went from {_sharpe(h.is_sharpe)} to {_sharpe(h.oos_sharpe)} over the "
-        f"remaining {oos_years:.1f} years."
+        f"Picked on the first {s.holdout_fraction:.0%} of the history, the best setting{kept} over "
+        f"the remaining {oos_years:.1f} years."
     )
     return rs.HoldoutCheck(
         title="Holdout split",
