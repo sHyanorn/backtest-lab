@@ -117,7 +117,7 @@ with $s_k = e_k - L_{IS}$ for a rolling window and $s_k = 0$ for an anchored win
 2. Build one position series by taking the positions of $\theta_k^*$ on $OOS_k$ for every $k$, and run it through the engine once. Indicators may use any prices before the OOS window (they are in the past), and parameter switches at window boundaries pay trading costs. A window that starts while $\theta_k^*$ holds shares between two rebalances (D066) takes over the positions $\theta_k^*$ has in its own backtest at the close before it, with their entry prices and the tickers a stop-loss or take-profit keeps flat, unless $\theta_{k-1}^* = \theta_k^*$, when it holds on.
 3. Compute Section 1 metrics on the resulting OOS return series.
 
-From returns alone (D075), step 2 takes the rows $OOS_k$ of column $\theta_k^*$ for every $k$ and joins them. The cost of trading from $\theta_{k-1}^*$ to $\theta_k^*$ is then missing, since the returns do not show the positions. On the three registered searches it moves the annualized OOS return by 0.01 to 0.21 points.
+From returns alone (D075), step 2 takes the rows $OOS_k$ of column $\theta_k^*$ for every $k$ and joins them. The cost of trading from $\theta_{k-1}^*$ to $\theta_k^*$ is then missing, since the returns do not show the positions. On the three registered searches it moves the annualized OOS return by 0.21 points at most.
 
 Walk-forward efficiency compares annualized rates of return, after Pardo (2008). Both sides use the arithmetic rate $A\,\bar r$, so compounding does not bias the ratio:
 

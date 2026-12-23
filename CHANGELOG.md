@@ -4,6 +4,16 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+
+- `backtest-lab report FILE` gives the report on the daily returns of any backtester: a CSV file with the date first and a column for each setting tried. `--benchmark` adds a comparison and p-values, `--percent` and `--equity` read other units, and `--days-per-year` counts markets open every day. `report_returns` does the same from a DataFrame. Files that would give a wrong report are refused with a line that names the place (5e26504, 065fe58; D075, D076)
+- The guide has the lines that write the file from vectorbt, backtrader and backtesting.py (2254e8a)
+
+### Changed
+
+- The parts of a `Report` that returns alone cannot give, such as `costs`, `benchmark` and `checks.sensitivity`, can be `None` in its types. `build_report` still fills them all, and its reports are the same (035ff78; D075)
+- Importing `backtest_lab.strategies` no longer loads yfinance and DuckDB (d0111b8)
+
 ## [0.2.1] - 2026-12-23
 
 Results are those of 0.2.0 on the same versions of the dependencies.
