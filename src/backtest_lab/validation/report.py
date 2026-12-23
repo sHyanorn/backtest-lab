@@ -46,6 +46,9 @@ SENSITIVITY_GREEN = 0.75
 SENSITIVITY_YELLOW = 0.5
 # Fewer independent trials than this and a green or yellow PBO or DSR is not a verdict (D041)
 MIN_EFFECTIVE_TRIALS = 10
+# From this many times the threshold that luck alone gives on, the DSR summary says that the
+# settings differ by more than luck (D072)
+CLEAR_SPREAD = 2.0
 # The lines each verdict compares a percentage with; a summary keeps the percentage on
 # the same side of each, and a probability off 0% and 100% unless it is 0 or 1 (D042)
 PBO_LINES = (0.0, PBO_GREEN, PBO_RED, 1.0)
@@ -283,7 +286,7 @@ def build_report(
         walk_forward=_walk_forward_check(trials, data, settings),
         purged_cv=_purged_cv_check(trials, settings),
         pbo=_pbo_check(tried, settings, counts, scope),
-        deflated_sharpe=_dsr_check(moments, daily_sharpe_variance, counts, rho, scope),
+        deflated_sharpe=_dsr_check(moments, daily_sharpe_variance, counts, rho, len(tried), scope),
         track_record=_track_record_check(moments, years, settings.alpha),
         min_backtest_length=_min_backtest_check(
             counts.used, annualize(moments.daily_sharpe), years
@@ -528,7 +531,12 @@ def _pbo_check(
 
 
 def _dsr_check(
-    m: SharpeMoments, daily_sharpe_variance: float, trials: _TrialCounts, rho: float, scope: str
+    m: SharpeMoments,
+    daily_sharpe_variance: float,
+    trials: _TrialCounts,
+    rho: float,
+    days: int,
+    scope: str,
 ) -> rs.DeflatedSharpeCheck:
     n_eff = trials.used
     low, high = sorted((trials.by_correlation, trials.by_eigenvalue))
@@ -538,12 +546,22 @@ def _dsr_check(
         )
     )
     sr0 = annualize(expected_max_sharpe(n_eff, daily_sharpe_variance))
+    # The same with the variance that settings of one true Sharpe ratio would show
+    luck = annualize(expected_max_sharpe(n_eff, (1 - rho) / days))
+    clear = sr0 > CLEAR_SPREAD * luck
+    bar = (
+        f"bar of {sr0:.2f}" if clear else f"{sr0:.2f} expected from the luckiest of them by chance"
+    )
     summary = (
         f"With {trials.n_trials} settings tried ({low:.0f} to {high:.0f} independent by two "
         f"estimates; the larger is used), the chance that the selected setting's true Sharpe "
-        f"ratio beats the {sr0:.2f} expected from the luckiest of them by chance is "
-        f"{stated(dsr, PROBABILITY_LINES)}."
+        f"ratio beats the {bar} is {stated(dsr, PROBABILITY_LINES)}."
     )
+    if clear:
+        summary += (
+            " The settings differ by more than luck explains, which raises the bar: luck alone "
+            f"would put it at {luck:.2f}."
+        )
     verdict, summary = trials.judge(probability_verdict(dsr), summary)
     return rs.DeflatedSharpeCheck(
         title="Deflated Sharpe ratio",
@@ -700,6 +718,19 @@ def overall_summary(checks: rs.Checks) -> tuple[rs.Verdict, str]:
         titles = [c.title for c in items if c.verdict == v]
         return len(titles), ", ".join(titles)
 
+    # PBO is high as well when all settings are about equally good (METHODS.md Section 4)
+    pbo_alone = checks.pbo.verdict == verdict and all(
+        _SEVERITY[c.verdict] < _SEVERITY[verdict] for c in items if c is not checks.pbo
+    )
+    advice = "treat the selected setting's performance with caution."
+    cause = "the selected setting's performance may well be an artefact of the parameter search."
+    if pbo_alone:
+        tell_more = (
+            "over picking any of them. The settings may be equally good or equally lucky, and "
+            "the p-values against buy and hold tell more."
+        )
+        advice = f"picking the best setting may have added little {tell_more}"
+        cause = f"picking the best setting added little or nothing {tell_more}"
     if verdict == "green":
         summary = (
             "Every check passes: the selected setting's performance is unlikely to be an "
@@ -712,16 +743,10 @@ def overall_summary(checks: rs.Checks) -> tuple[rs.Verdict, str]:
         if u:
             of_all = "" if b else f"of {len(items)} "
             parts.append(f"{u} {of_all}cannot be assessed ({unassessed})")
-        summary = (
-            f"No check fails, but {' and '.join(parts)}: treat the selected setting's "
-            "performance with caution."
-        )
+        summary = f"No check fails, but {' and '.join(parts)}: {advice}"
     else:
         n, failed = titled("red")
-        summary = (
-            f"{n} of {len(items)} checks {'fails' if n == 1 else 'fail'} ({failed}): the selected "
-            "setting's performance may well be an artefact of the parameter search."
-        )
+        summary = f"{n} of {len(items)} checks {'fails' if n == 1 else 'fail'} ({failed}): {cause}"
     return verdict, summary
 
 

@@ -510,3 +510,15 @@
 - `pyproject.toml` now states the lowest versions tested and no upper bound, and names numpy, which the package imports. pandas starts at 2.2.3. pydantic starts at 2.10.0, since 2.9.0 cannot build the report models, and fastapi at 0.133.0, the first that allows the starlette whose test client the tests use
 - The repository's own runs stay on `uv.lock`, which keeps every version it had, so the committed results and the notebook are unchanged. The CI job `ranges` runs the tests on the lowest versions and on the newest
 - pandas 2 holds the returns `run_grid` builds by row and pandas 3 by column, and sums in another order differ in the last digits, so under pandas 2 a reloaded sweep's report differed from the first one. `run_grid` now orders them by column, which leaves every result on the locked versions with the same bits. On the lowest versions a few statistics differ from those by less than 1e-14 of their value
+
+## D071 A sentence of its own when PBO alone falls short
+- Date: 2026-12-23
+- On 48 settings with true Sharpe ratios from 1.66 to 1.95, 10 years and 100 simulated histories, 67 reports failed, always by PBO alone, and called the performance a likely artefact of the search. PBO asks whether the pick beats the other settings, so it is high as well when all are about equally good (METHODS.md Section 4)
+- When PBO alone is red, the overall summary now says that picking the best setting added little or nothing over picking any of them, and when it alone is yellow, that it may have added little; both add that the settings may be equally good or equally lucky and that the p-values against buy and hold tell more. A PBO between 0.10 and 0.30 still shows some gain from the pick, hence the weaker words
+- Thresholds, colours and verdicts stay (D022, D041), and the stored reports keep their text (D032)
+
+## D072 The DSR summary says when the settings differ by more than luck
+- Date: 2026-12-23
+- The threshold of the deflated Sharpe ratio takes the whole spread of the settings' Sharpe ratios as luck. With a useless grid in the same ledger, the summary of a good grid's report said that the luckiest setting reaches 2.41 by chance, where luck alone gives about 0.48
+- The formula stays the paper's. The summary compares the threshold with the one that settings of one true Sharpe ratio would give, whose variance is about (1 - average correlation) / T (METHODS.md Section 5). Above twice that, it calls the threshold a bar, says that the settings differ by more than luck explains, and states what luck alone would give
+- Twice, since in 2,000 simulated grids of 10 and 50 settings without a true difference the ratio reached 1.75 at most
