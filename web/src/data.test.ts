@@ -11,6 +11,10 @@ import {
   loadPostHoc,
 } from './data.ts'
 
+const schema = JSON.parse(
+  readFileSync(resolve(process.cwd(), '../docs/report.schema.json'), 'utf8'),
+) as { properties: { schema_version: { enum: string[] } } }
+
 const committed = (path: string): unknown =>
   JSON.parse(readFileSync(resolve(process.cwd(), '../results', path), 'utf8'))
 
@@ -62,13 +66,13 @@ describe('loading', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('reads a report of the current format', () => {
-    const report = committed('demo/momentum.json') as Record<string, unknown>
-    expect(asReport({ ...report, schema_version: '1.1' })).toBeTruthy()
-    expect(
-      asReport({ ...report, schema_version: '1.2', cash_rate: 'DGS3MO' }),
-    ).toBeTruthy()
-  })
+  it.each(schema.properties.schema_version.enum)(
+    'reads a report of schema version %s',
+    (schema_version) => {
+      const report = committed('demo/momentum.json') as Record<string, unknown>
+      expect(asReport({ ...report, schema_version })).toBeTruthy()
+    },
+  )
 
   it('rejects another schema version', async () => {
     vi.stubGlobal('fetch', respond({ schema_version: '2.0' }))
