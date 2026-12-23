@@ -110,7 +110,7 @@ sharpe_difference: p-value 1.000
 mean_difference: p-value 1.000
 ```
 
-- **The verdict** is the worst of eight checks: pass, borderline or fail. A pass, on every check, says that the winner's Sharpe ratio is above zero and unlikely to be a product of the search alone. When PBO alone falls short, picking the best setting added little over picking any of them; the settings may be equally good or equally lucky, and the p-values tell more.
+- **The verdict** is the worst of eight checks: pass, borderline or fail. A pass, on every check, says that the winner's Sharpe ratio is above zero and unlikely to be a product of the search alone. When PBO alone falls short, the best setting of one half of the history often ranked in the lower half of the settings on the other; the settings may be equally good or equally lucky, and the p-values tell more.
 - **The p-values** test the whole grid against buy and hold, in Sharpe ratio and in mean return. At 0.05 or less, there is evidence that some setting beats it, with the size of this grid allowed for, but not your other grids or the use of two criteria. The 1.000 here says that no setting is even ahead of it.
 - **The ledger** keeps every grid you run in Python, and a report counts all of them on the same dates. Keep one ledger per study. The command counts the columns of its file.
 

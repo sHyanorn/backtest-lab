@@ -524,29 +524,33 @@ TELL_MORE = (
 
 
 @pytest.mark.parametrize(
-    ("verdict", "summary"),
+    ("verdict", "pbo", "summary"),
     [
         (
             "red",
-            "1 of 8 checks fails (Probability of backtest overfitting): picking the best "
-            "setting added little or nothing over picking any of them." + TELL_MORE,
+            0.4167,
+            "1 of 8 checks fails (Probability of backtest overfitting): in 42% of the ways to "
+            "split the history into two halves, the best setting of one half ranked in the lower "
+            "half of the settings on the other." + TELL_MORE,
         ),
         (
             "yellow",
-            "No check fails, but 1 of 8 is borderline (Probability of backtest overfitting): "
-            "picking the best setting may have added little over picking any of them." + TELL_MORE,
+            0.1004,
+            "No check fails, but 1 of 8 is borderline (Probability of backtest overfitting): in "
+            "just over 10% of the ways to split the history into two halves, the best setting of "
+            "one half ranked in the lower half of the settings on the other." + TELL_MORE,
         ),
     ],
 )
-def test_pbo_alone_does_not_call_the_performance_an_artefact(
-    verdict: Verdict, summary: str
-) -> None:
+def test_pbo_alone_says_what_it_measures(verdict: Verdict, pbo: float, summary: str) -> None:
     # PBO is high as well when all settings are about equally good (METHODS Section 4).
     _, _, report = _ma_case()
     changed = {
         key: check.model_copy(update={"verdict": verdict if key == "pbo" else "green"})
         for key, check in report.checks
     }
+    metrics = report.checks.pbo.metrics.model_copy(update={"pbo": pbo})
+    changed["pbo"] = changed["pbo"].model_copy(update={"metrics": metrics})
     checks = report.checks.model_copy(update=changed)
     assert overall_summary(checks) == (verdict, summary)
     holdout = checks.holdout.model_copy(update={"verdict": verdict})

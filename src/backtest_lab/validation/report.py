@@ -780,12 +780,11 @@ def overall_summary(
     advice = "treat the selected setting's performance with caution."
     cause = "the selected setting's performance may well be an artefact of the parameter search."
     if pbo_alone:
-        tell_more = (
-            "over picking any of them. The settings may be equally good or equally lucky, and "
-            f"{p_values}."
+        advice = cause = (
+            f"in {stated(checks.pbo.metrics.pbo, PBO_LINES)} of the ways to split the history into "
+            "two halves, the best setting of one half ranked in the lower half of the settings on "
+            f"the other. The settings may be equally good or equally lucky, and {p_values}."
         )
-        advice = f"picking the best setting may have added little {tell_more}"
-        cause = f"picking the best setting added little or nothing {tell_more}"
     if verdict == "green":
         summary = (
             "Every check passes: the selected setting's performance is unlikely to be an "
