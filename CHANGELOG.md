@@ -6,15 +6,15 @@ All notable changes to this project are listed here, in the form of [Keep a Chan
 
 ### Added
 
-- `backtest-lab report FILE` gives the report on the daily returns of any backtester: a CSV file with the date first and a column for each setting tried. `--benchmark` adds a comparison and p-values, `--percent` and `--equity` read other units, and `--days-per-year` counts markets open every day. `report_returns` does the same from a DataFrame. Files that would give a wrong report are refused with a line that names the place and says what a file may hold. Notes name a column in another unit, a yearly return that no fund or stock has, days left out and a benchmark read as a setting (5e26504, 065fe58, e9f3d21, bdae870, 1fdf74c; D075 to D079)
-- The guide has the lines that write the file from vectorbt, backtrader and backtesting.py (2254e8a)
+- `backtest-lab report FILE` gives the report on the daily returns of any backtester: a CSV file with the date first and a column for each setting tried. `--benchmark` adds a comparison and p-values, `--percent` and `--equity` read other units, and `--days-per-year` counts markets open every day. `report_returns` does the same from a DataFrame. Files that would give a wrong report are refused with a line that names the place and says what a file may hold. Notes name a column in another unit, a yearly return that no fund or stock has, days left out and a benchmark read as a setting (8e95e6b, f4fc310, 4eb01ad, cac4768, 9af1dbc; D075 to D079)
+- The guide has the lines that write the file from vectorbt, backtrader and backtesting.py (32d2f4f)
 
 ### Changed
 
-- When the probability of backtest overfitting is the only check that is red or yellow, the report says in how many of the splits the best setting of one half ranked in the lower half on the other, where it said that picking the best setting added little. Verdicts are unchanged (7ad7479; D080)
-- When a setting that never trades wins the holdout split, the report says that it has no Sharpe ratio to keep, where it said "went from undefined to undefined" (5b9b46e)
-- The parts of a `Report` that returns alone cannot give, such as `costs`, `benchmark` and `checks.sensitivity`, can be `None` in its types. `build_report` still fills them all, and its reports are the same (035ff78; D075)
-- Importing `backtest_lab.strategies` no longer loads yfinance and DuckDB (d0111b8)
+- When the probability of backtest overfitting is the only check that is red or yellow, the report says in how many of the splits the best setting of one half ranked in the lower half on the other, where it said that picking the best setting added little. Verdicts are unchanged (9cb3bdc; D080)
+- When a setting that never trades wins the holdout split, the report says that it has no Sharpe ratio to keep, where it said "went from undefined to undefined" (2d72633)
+- The parts of a `Report` that returns alone cannot give, such as `costs`, `benchmark` and `checks.sensitivity`, can be `None` in its types. `build_report` still fills them all, and its reports are the same (9b772c8; D075)
+- Importing `backtest_lab.strategies` no longer loads yfinance and DuckDB (1a1acdb)
 
 ## [0.2.1] - 2026-12-23
 
