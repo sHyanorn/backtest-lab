@@ -514,14 +514,14 @@
 ## D071 A sentence of its own when PBO alone falls short
 - Date: 2026-12-23
 - On 48 settings with true Sharpe ratios from 1.66 to 1.95, 10 years and 100 simulated histories, 67 reports failed, always by PBO alone, and called the performance a likely artefact of the search. PBO asks whether the pick beats the other settings, so it is high as well when all are about equally good (METHODS.md Section 4)
-- When PBO alone is red, the overall summary now says that picking the best setting added little or nothing over picking any of them, and when it alone is yellow, that it may have added little; both add that the settings may be equally good or equally lucky and that the p-values against buy and hold tell more. A PBO between 0.10 and 0.30 still shows some gain from the pick, hence the weaker words
+- When PBO alone is red, the overall summary now says that picking the best setting added little or nothing over picking any of them, and when it alone is yellow, that it may have added little; both add that the settings may be equally good or equally lucky and that the p-values against buy and hold tell more. The dashboard shows the sentence and no p-values, so it names the section of the guide that prints them, for a sweep of the dashboard as well. A PBO between 0.10 and 0.30 still shows some gain from the pick, hence the weaker words
 - Thresholds, colours and verdicts stay (D022, D041), and the stored reports keep their text (D032)
 
 ## D072 The DSR summary says when the settings differ by more than luck
 - Date: 2026-12-23
 - The threshold of the deflated Sharpe ratio takes the whole spread of the settings' Sharpe ratios as luck. With a useless grid in the same ledger, the summary of a good grid's report said that the luckiest setting reaches 2.41 by chance, where luck alone gives about 0.48
-- The formula stays the paper's. The summary compares the threshold with the one that settings of one true Sharpe ratio would give, whose variance is about (1 - average correlation) / T (METHODS.md Section 5). Above twice that, it calls the threshold a bar, says that the settings differ by more than luck explains, and states what luck alone would give
-- Twice, since in 2,000 simulated grids of 10 and 50 settings without a true difference the ratio reached 1.75 at most
+- The formula stays the paper's. The summary compares the threshold with the one that settings of one true Sharpe ratio would give, whose variance is about (1 - average correlation) / T (METHODS.md Section 5). Above twice that, it calls the threshold a bar, says that the settings differ by more than luck usually explains, and states what luck alone would give
+- Twice, since in 2,000 simulated grids of 10 and 50 settings without a true difference and equally correlated the ratio reached 1.75 at most. Where the settings form two groups of near copies, such as an idea and its opposite, 4.3% of 6,000 simulated grids without skill are above twice, hence "usually". A higher line would miss good grids beside a useless one
 
 ## D073 What an import leaves out, refuses and names
 - Date: 2026-12-23
