@@ -173,6 +173,10 @@ GOOD = "date,open,high,low,close\n2024-01-02,10,11,9,10.5\n2024-01-03,10.5,11,10
             "row 4: expected a number for open",
         ),
         (GOOD + "2024-01-04,,,,10.9\n", "row 4: expected a number for open, got ''"),
+        (
+            GOOD + "2024-01-04,10.8,11,10,\n2024-01-05,10.8,11,10,10.9\n",
+            "row 4: expected a number for close, got ''",
+        ),
         (GOOD + "2024-01-04,10.8,11,nan,10.9\n", "row 4: expected a number for low, got 'nan'"),
         (GOOD + "2024-01-04,10.8,11,10,inf\n", "row 4: expected a number for close, got 'inf'"),
         (GOOD + "2024-01-04," + "1" * 131073 + "\n", "line 4: field larger than field limit"),
@@ -233,16 +237,20 @@ def test_a_split_the_prices_allow_for_or_too_small_to_tell_imports(
     assert _import(tmp_path, "XYZ.csv", text) == 0
 
 
-@pytest.mark.parametrize("text", [HISTORY, ADJUSTED])
-def test_a_last_row_without_prices_is_left_out_with_a_warning(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+@pytest.mark.parametrize(
+    ("text", "bar"),
+    [
+        (HISTORY, ",,,,1200000,0.0,0.0,0.0"),  # what history() writes while the day is open
+        (ADJUSTED, "11,11.3,10.9,,,1200000"),  # and with auto_adjust=False
+    ],
+)
+def test_a_last_row_without_a_close_is_left_out_with_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, bar: str
 ) -> None:
-    # yf.Ticker.history() writes the day's volume without its prices while the day is open.
-    day = "2024-03-12 00:00:00-04:00"
-    row = f"{day},,,,,1200000,0.0,0.0,0.0" if text is HISTORY else f"{day},,,,,,1200000"
+    row = f"2024-03-12 00:00:00-04:00,{bar}"
     assert _import(tmp_path, "XYZ.csv", f"{text}{row}\n\n") == 0
     assert capsys.readouterr().out.splitlines()[1:] == [
-        "WARNING missing_price XYZ 2024-03-12: the last row has no prices and is left out"
+        "WARNING missing_price XYZ 2024-03-12: the last row has no close and is left out"
     ]
     close = load_prices(connect(raw_dir(tmp_path / "data")), ["XYZ"]).close["XYZ"]
     assert close.tolist() == [10.5, 10.8, 11.0]
@@ -262,6 +270,21 @@ def test_a_csv_with_a_bar_on_every_day_of_the_week_warns_of_its_yearly_figures(
         "WARNING rows_per_year BTC-USD: about 365 rows a year, but yearly figures count 252: "
         "returns, volatility and Sharpe ratios come out too small, and lengths in years too long"
     ]
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["btc_stored", "together"])
+def test_a_ticker_with_a_bar_every_day_sets_no_trading_days_for_the_others(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], stored: bool
+) -> None:
+    days = pd.date_range("2024-01-01", "2024-12-31")
+    weekdays = days[(days.day_of_week < 5) & (days != "2024-12-25")]
+    (tmp_path / "BTC.csv").write_text(_dated(days.delete([100, 101, 102, 103])), encoding="utf-8")
+    (tmp_path / "XYZ.csv").write_text(_dated(weekdays), encoding="utf-8")
+    files = [str(tmp_path / "BTC.csv"), str(tmp_path / "XYZ.csv")]
+    for given in [files[:1], files[1:]] if stored else [files]:
+        assert update.main(["--data-dir", str(tmp_path / "data"), "--csv", *given]) == 0
+    gaps = _gaps(capsys.readouterr().out)
+    assert gaps and all("gap BTC 2024-04-" in line for line in gaps)
 
 
 @pytest.mark.parametrize(("freq", "days"), [("W-FRI", 7), ("MS", 31)])

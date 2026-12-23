@@ -112,8 +112,8 @@ def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
     frames = {path.stem: prices.read_csv(path) for path in files}
     issues = []
     for ticker, df in frames.items():
-        if df["close"].iloc[-1:].isna().any():  # only a last row can lack its prices
-            detail = "the last row has no prices and is left out"
+        if df["close"].iloc[-1:].isna().any():  # only a last row can lack its close
+            detail = "the last row has no close and is left out"
             date = f"{df.index[-1]:%Y-%m-%d}"
             issues.append(Issue("missing_price", Severity.WARNING, ticker, date, detail))
             frames[ticker] = df.iloc[:-1]
@@ -124,7 +124,11 @@ def import_csv(data_dir: Path, files: Sequence[Path]) -> dict[str, Any]:
         path.stem: pd.read_parquet(path, columns=["date"]).set_index("date")
         for path in sorted((raw_dir(data_dir) / "prices").glob("*.parquet"))
     }
-    calendar = dict.fromkeys(frames, trading_days(stored)) if stored else weekday_gaps(frames)
+    gaps = weekday_gaps(frames)
+    calendar = {
+        t: days if len(days := trading_days(stored, df)) else gaps.get(t, days)
+        for t, df in frames.items()
+    }
     # A file that ends before the others covers the range its user chose, such as that of
     # a delisted stock, so it is only a warning here.
     issues += [

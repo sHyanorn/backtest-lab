@@ -13,7 +13,7 @@ PRICE_FIELDS = ["open", "high", "low", "close", "adj_close"]
 ADJ_TOL = 1e-5  # relative error allowed in the adjustment factor
 OHLC_TOL = 1e-6  # relative slack for rounding in high/low bounds
 JUMP_Z = 10.0  # robust z-score of a daily log return that is flagged for review
-SPLITS = {"2:1": 2, "3:1": 3, "3:2": 1.5, "4:1": 4, "5:1": 5, "10:1": 10}
+SPLITS = {"2:1": 2, "3:1": 3, "3:2": 1.5, "4:1": 4, "5:1": 5, "7:1": 7, "10:1": 10, "20:1": 20}
 SPLIT_TOL = 0.05  # how near a log return is to a split's to name the split (D073)
 GAP_SHARE = 0.5  # a date is a trading day if at least this share of live tickers has a bar
 # Weekdays in a row without a bar that make a gap in an import with no stored prices (D050)
@@ -129,8 +129,18 @@ def _check_ticker(ticker: str, df: pd.DataFrame, trading: pd.DatetimeIndex) -> l
     return issues
 
 
-def trading_days(frames: Mapping[str, pd.DataFrame]) -> pd.DatetimeIndex:
-    """Dates on which at least GAP_SHARE of the tickers trading at the time have a bar."""
+def _at_weekends(df: pd.DataFrame) -> bool:
+    """Whether bars at weekends are the rule, as for BTC-USD, and no stray ones."""
+    return bool((pd.DatetimeIndex(df.index).day_of_week >= 5).mean() > 0.1)
+
+
+def trading_days(frames: Mapping[str, pd.DataFrame], like: pd.DataFrame) -> pd.DatetimeIndex:
+    """Dates on which at least GAP_SHARE of the tickers trading at the time have a bar, among
+    those that trade at weekends if `like` does and those that do not if it does not. Empty
+    without any."""
+    frames = {t: df for t, df in frames.items() if _at_weekends(df) == _at_weekends(like)}
+    if not frames:
+        return pd.DatetimeIndex([])
     present = (
         pd.DataFrame({t: pd.Series(True, index=df.index.unique()) for t, df in frames.items()})
         .astype("boolean")
@@ -167,17 +177,16 @@ def check_prices(
     frames: Mapping[str, pd.DataFrame], calendar: Mapping[str, pd.DatetimeIndex] | None = None
 ) -> list[Issue]:
     """Check normalized price frames keyed by ticker. A date is a trading day of a ticker if
-    it is in the ticker's `calendar` or at least GAP_SHARE of the tickers trading at the
-    time have a bar."""
+    it is in the ticker's `calendar` or one by `trading_days`."""
     issues = [
         Issue("empty", Severity.ERROR, t, None, "no rows") for t, df in frames.items() if df.empty
     ]
     frames = {t: df for t, df in frames.items() if not df.empty}
     if not frames:
         return issues
-    shared = trading_days(frames)
     latest = max(df.index.max() for df in frames.values())
     for ticker, df in frames.items():
+        shared = trading_days(frames, df)
         trading = shared.union(calendar[ticker]) if calendar else shared
         issues += _check_ticker(ticker, df, trading)
         if df.index.has_duplicates:
