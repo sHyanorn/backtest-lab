@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -62,3 +63,11 @@ def test_the_examples_run_as_the_readme_and_the_guide_show(tmp_path: Path) -> No
     assert len(checks) == 8
     assert "".join(checks[:2]) == _block(GUIDE, "text", "Holdout split")
     assert (tmp_path / "report.json").stat().st_size > 0
+
+    # The equal weight of the guide is buy and hold when the data hold one ticker.
+    several = f"""{_block(README, "python", "run_grid(").split("    report =")[0]}
+{textwrap.indent(_block(GUIDE, "python", "equal ="), "    ")}
+    assert (held == buy_and_hold("XYZ", data, trials.costs)[trials.returns.index]).all()
+"""
+    (tmp_path / "several.py").write_text(several, encoding="utf-8")
+    _python(["several.py"], tmp_path)
