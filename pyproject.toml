@@ -67,7 +67,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "NPY", "PD", "RUF"]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "tests", "notebooks/run.py"]
+files = ["src", "tests", "notebooks/run.py", "docs/pass_rates.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

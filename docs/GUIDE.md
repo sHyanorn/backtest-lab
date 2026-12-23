@@ -153,3 +153,17 @@ priced = data.prices.close.notna()
 equal = priced.div(priced.sum(axis=1), axis=0)
 held = run(equal, data.prices, trials.costs).returns[trials.returns.index].to_numpy()
 ```
+
+### What a pass takes
+
+How often a search of 50 settings passes, by the true Sharpe ratio of its best setting after costs, in 200 simulated histories a cell:
+
+| True Sharpe ratio | 6 years | 10 years | 25 years |
+|---|---|---|---|
+| 0 | 0%, 0% | 0%, 0% | 0%, 0% |
+| 0.5 | 0%, 0% | 0%, 0% | 1%, 1% |
+| 1 | 1.5%, 1.5% | 6%, 3% | 35.5%, 25% |
+| 2 | 40.5%, 17% | 83.5%, 36% | 99%, 94.5% |
+| 3 | 83%, 43.5% | 97.5%, 83.5% | 100%, 99.5% |
+
+The first figure of each pair is for 25 unrelated signals, one of which moves the prices, each at 2 settings. The second is for that one signal, seen with noise, at 10 averaging spans and 5 thresholds. The prices of one ticker are made up, with fat tails, volatility that clusters and a drift worth a Sharpe ratio of 0.45, and the settings trade long and short at the default costs. Six years is the shortest history a report takes. [pass_rates.txt](pass_rates.txt) also has the shares that are borderline and that fail, and [pass_rates.py](pass_rates.py) is the simulation (D074).

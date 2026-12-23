@@ -529,3 +529,9 @@
 - The package counts 252 rows a year, so prices with a bar on every day show yearly figures that are too small: a CAGR of 29.7% for BTC-USD where 45.8% is right. A file with more than 1.15 rows per weekday, about 300 a year, now gives one warning that says so. Counting weekdays keeps a short file of daily bars without a warning. The verdicts and p-values do not depend on the count
 - A file whose rows are 5 days apart or more by the median is refused, since weekly and monthly bars gave a warning for each missing weekday and then a report
 - A jump whose log return is within 0.05 of that of a 2:1, 3:1, 3:2, 4:1, 5:1 or 10:1 split, or of a reverse one, names the split in its warning. A true move of that size is named too, hence "possibly"
+
+## D074 How strong a setting must be to pass
+- Date: 2026-12-23
+- A reader could not tell what a pass takes. `docs/pass_rates.py` runs the report on simulated searches of 50 settings whose best true Sharpe ratio is known, 200 histories for each of 5 strengths, 3 lengths and 2 kinds of grid, and `docs/pass_rates.txt` holds what it printed. The guide shows the table
+- The shortest length is 6 years, the fewest a report takes
+- These figures describe the report on made-up prices. They are no registered study, and no threshold was set or changed by them
