@@ -35,6 +35,8 @@ The random-signal PBO of 0.299 sits just below the red line of 0.30; about one s
 
 ### Tests against buy and hold
 
+On the US market from 1926 to 1993, no setting of either grid is shown to beat buy and hold in Sharpe ratio or in mean return after correcting for the grids and for the 4 families (smallest Holm-adjusted p 1.0). On the eight ETFs, no setting of either grid is shown to beat buy and hold in Sharpe ratio or in mean return after correcting for the grids and for the 32 families (smallest Holm-adjusted p 0.928).
+
 Registered in D043 before any strategy was run on these samples, with the corrections of D046 made before the run; the formulas are in METHODS.md Section 8. They are not checks of a credibility report and change no verdict above. A family is one sample, one grid and one criterion, and a finding is a family whose Holm-adjusted p-value is at most 0.05. There are no findings, StepM named no setting in any family, and no setting was left out of the studentized tests.
 
 - **Samples.** (ii) the value-weighted US market, `Mkt-RF` plus `RF` from the daily Fama/French 3 factors file: 17,863 rows from 1926-07-01 to 1993-01-28, the last day before SPY's first bar. 1,158 rows are Saturdays, to 1952-05-24 (D043). The file has no opens, so a target decided at close t fills at close t+1 (D044), and costs are 84 bps per side (Jones, 2002). Over their overlap, 8,474 days from 1993-02-01 to 2026-09-30, the file's daily returns correlate 0.9786 with SPY's, and SPY's mean return is 0.10 percentage points a year lower. (iii) QQQ, IWM, EFA, EEM, TLT, IEF, SHY and GLD from their first bar to 2026-10-30, with fills at the next open (D013) and 6 bps per side (D014). (i), SPY, is post hoc and appears below.
@@ -214,3 +216,11 @@ uv run python -m backtest_lab.validation.posthoc --out /tmp/posthoc
 ```
 
 The prices and the Fama/French zip are not committed (D003). The relative study stops unless the Fama/French rows before 1993-01-29 and the eight ETFs' rows match the digests registered in D043, and Yahoo's revisions of adjusted prices (see Limits) can make later data fail that check. Each family is cached in `data/cache/relative/` when done, so an interrupted run resumes.
+
+From a clone, these run the tests and checks of the code, and the first derives each report's statistics again from the inputs stored in it:
+
+```bash
+uv sync --group notebook && uv run python notebooks/run.py --check
+uv run pytest && uv run ruff check . && uv run mypy
+cd web && npm ci && npm test && npm run build && npx playwright install chromium && npm run e2e
+```

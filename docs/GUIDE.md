@@ -235,7 +235,7 @@ The report also compares the selected setting with buy and hold as descriptive f
 
 ### The p-values
 
-`compare` tests a whole grid against buy and hold ([METHODS.md](METHODS.md#8-data-snooping-tests-against-a-benchmark-reality-check-spa-and-stepm)), and `search.py` prints its p-values for a grid of your own. The dashboard has none, but stores each sweep's trials in `data/jobs`. This prints them for the newest sweep on SPY:
+`compare` tests a whole grid against buy and hold ([METHODS.md](METHODS.md#8-data-snooping-tests-against-a-benchmark-reality-check-spa-and-stepm)), and `search.py` prints its p-values for a grid of your own. They allow for the size of the grid. Your other grids and the use of two criteria are not counted. The dashboard has none, but stores each sweep's trials in `data/jobs`. This prints them for the newest sweep on SPY:
 
 ```python
 from pathlib import Path
