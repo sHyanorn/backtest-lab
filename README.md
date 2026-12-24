@@ -165,7 +165,7 @@ The [searches](https://github.com/sHyanorn/backtest-lab/blob/main/docs/DECISIONS
 ## Limits
 
 - **A pass is no proof of timing ability.** In a market that rose, a long-only setting without any often passes or comes out borderline. Only the p-values compare it with buy and hold.
-- **A report needs six years of days, and a pass ten independent settings.** The six years are 1,512 trading days that all settings share. The 19 averages above are so alike that they count as about 3.
+- **A report needs 1,512 trading days that all settings share, which is six years. A pass also needs ten independent settings.** The 19 averages above are so alike that they count as about 3.
 - **A pass takes a strong strategy.** Over 10 simulated years, a true Sharpe ratio of 1 passed in 3% to 6% of searches, one of 2 in 36% to 84%, and one of 3 in 84% to 98%. Of 1,200 searches without skill, none passed. [The guide](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#what-a-pass-takes) has other lengths.
 - **Look-ahead can slip through.** The check recomputes the first and last settings of a search at up to 20 closes, and [cannot see into a file of predictions](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#the-look-ahead-check). Make the forecast for a date from data up to that date's close, model fitting included.
 - **Cash earns nothing and shorts pay 25 bps a year** unless you [set other rates](https://github.com/sHyanorn/backtest-lab/blob/main/docs/GUIDE.md#costs-borrow-fee-and-cash).
